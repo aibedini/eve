@@ -30,7 +30,9 @@ from panel.services.billing import (
     creation_reseller_id, package_allowed_in_panel, pricing_owner, pricing_quote,
     pricing_quote_revision, renewal_pricing_owner,
 )
-from panel.services.client_mutation_queue import enqueue_dashboard_mutation, job_status, pending_jobs
+from panel.services.client_mutation_queue import (
+    enqueue_dashboard_mutation, job_status, pending_jobs, recent_finished_account_jobs,
+)
 from panel.services.client_operations import (
     begin_client_operation, complete_client_operation, fail_client_operation,
     install_client_operation_response_guard, load_client_operation,
@@ -1605,12 +1607,17 @@ def _renew_operation_accessible(operation):
 def recent_renewal_operations():
     """Poll the durable ledger, never the remote panel, for routine progress."""
     from panel.services import renew_progress
+    from panel.services.permissions import has_permission
+    admin = db.session.get(Admin, session['admin_id'])
+    can_view_jobs = has_permission(admin, 'clients.write')
     rows = (_visible_renew_operations().order_by(ClientOperation.created_at.desc())
             .limit(50).all())
     rows = [row for row in rows if _renew_operation_accessible(row)]
     logs = renew_progress.notification_logs(rows)
     response = jsonify(success=True, operations=[renew_progress.snapshot(
         row, logs.get(renew_progress.notification_id(row)), detail=False) for row in rows],
+        active_jobs=pending_jobs(admin.id) if can_view_jobs else [],
+        finished_jobs=recent_finished_account_jobs(admin) if can_view_jobs else [],
         history={'limit': 50, 'time_range': 'all', 'scope': 'current_user', 'count': len(rows)},
         checked_at=datetime.now(timezone.utc).isoformat())
     response.headers['Cache-Control'] = 'no-store'

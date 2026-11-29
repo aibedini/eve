@@ -3286,28 +3286,13 @@
     }
 
     const clientJobs = new Map();
-    function renderClientJobs() {
-        const status = document.getElementById('client-job-status');
-        if (!status) return;
-        const counts = {queued: 0, running: 0};
-        const rows = [];
-        for (const job of clientJobs.values()) {
-            counts[job.state]++;
-            const row = document.createElement('li');
-            row.textContent = job.state === 'queued'
-                ? _t('{email} is queued', {email: job.email})
-                : _t('{email} is running', {email: job.email});
-            rows.push(row);
-        }
-        document.getElementById('client-job-counts').textContent =
-            _t('Account operations: {queued} queued, {running} running', counts);
-        document.getElementById('client-job-list').replaceChildren(...rows);
-        status.classList.toggle('hidden', clientJobs.size === 0);
-    }
 
-    async function watchClientJob(id, state, email, onState) {
-        clientJobs.set(id, {email, state: state === 'running' ? 'running' : 'queued'});
-        renderClientJobs();
+    async function watchClientJob(id, state, email, action, onState) {
+        const updateActivity = state => {
+            clientJobs.set(id, state);
+            window.EveRenewals?.updateAccountJob(id, {email, state, action});
+        };
+        updateActivity(state === 'running' ? 'running' : 'queued');
         onState?.(state);
         let delay = 350;
         try {
@@ -3337,16 +3322,15 @@
                     return new Response(JSON.stringify({success: false, code: 'client_job_uncertain',
                         error: _t('The operation was interrupted. Check the account before trying again.')}));
                 }
-                if (clientJobs.get(id)?.state !== job.state) {
-                    clientJobs.set(id, {email, state: job.state});
-                    renderClientJobs();
+                if (clientJobs.get(id) !== job.state) {
+                    updateActivity(job.state);
                     onState?.(job.state);
                 }
                 delay = Math.min(4000, delay * 1.5);
             }
         } finally {
             clientJobs.delete(id);
-            renderClientJobs();
+            window.EveRenewals?.updateAccountJob(id, null);
         }
     }
 
@@ -3365,7 +3349,7 @@
         const job = await response.json();
         accepted?.();
         showToast(_t('Account operation queued for {email}', {email}));
-        return watchClientJob(job.job_id, job.state, email, onState);
+        return watchClientJob(job.job_id, job.state, email, url.split('/').pop(), onState);
     }
 
     async function resumeClientJobs() {
@@ -3375,7 +3359,7 @@
             const {jobs} = await response.json();
             for (const job of jobs) {
                 if (clientJobs.has(job.job_id)) continue;
-                watchClientJob(job.job_id, job.state, job.email).then(async result => {
+                watchClientJob(job.job_id, job.state, job.email, job.action).then(async result => {
                     const data = await result.json();
                     if (data.success) {
                         showToast(_t('Account operation completed for {email}', {email: job.email}));

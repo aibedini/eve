@@ -547,6 +547,28 @@ class RenewProgressActionsTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
 
 
+class AccountActivityTests(unittest.TestCase):
+    def test_current_deduplicates_live_jobs_and_history_only_shows_finished_work(self):
+        template = _Template(_read(os.path.join(REPO_ROOT, 'static', 'renew-progress.js')))
+        result = _run_node(template.function('activityRows'), """(() => {
+            const renewal = {operation_id:'renew', pending:false};
+            const finished = {operation_id:'failed', pending:false, attention:true};
+            const edit = {job_id:'edit', state:'running'};
+            const create = {job_id:'add', state:'done'};
+            const operations = new Map([['renew', renewal], ['failed', finished]]);
+            const active = new Map([['renew', {job_id:'renew'}], ['edit', edit]]);
+            const watched = new Map([['edit', edit]]);
+            const ids = rows => rows.map(row => row.operation_id || row.job_id);
+            const during = activityRows(operations, active, [create], watched);
+            const after = activityRows(operations, new Map(), [
+                create, {...edit,state:'done'}, {job_id:'renew',state:'done'},
+            ], new Map());
+            return [ids(during.current), ids(during.history), ids(after.current), ids(after.history)];
+        })()""")
+        self.assertEqual(result, [['renew', 'edit'], ['failed', 'add'], [],
+                                  ['renew', 'failed', 'add', 'edit']])
+
+
 class RenewNotificationProgressTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

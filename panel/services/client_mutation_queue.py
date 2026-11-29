@@ -105,11 +105,21 @@ def job_status(admin_id, job_id):
 
 def pending_jobs(admin_id):
     admin = db.session.get(Admin, admin_id)
-    jobs = (Job.query.filter(Job.admin_id == admin_id, Job.admin_created_at == admin.created_at,
+    jobs = (Job.query.with_entities(Job.public_id, Job.email, Job.state, Job.server_id, Job.action)
+            .filter(Job.admin_id == admin_id, Job.admin_created_at == admin.created_at,
                              Job.state.in_(('queued', 'running')))
             .order_by(Job.id).limit(100).all())
     return [{'job_id': job.public_id, 'email': job.email, 'state': job.state,
-             'server_id': job.server_id} for job in jobs]
+             'server_id': job.server_id, 'action': job.action} for job in jobs]
+
+
+def recent_finished_account_jobs(admin):
+    rows = (Job.query.with_entities(Job.public_id, Job.email, Job.state, Job.action, Job.ready_at)
+            .filter(Job.admin_id == admin.id, Job.admin_created_at == admin.created_at,
+                    Job.state.in_(('done', 'uncertain')))
+            .order_by(Job.id.desc()).limit(50).all())
+    return [{'job_id': row.public_id, 'email': row.email, 'state': row.state,
+             'action': row.action, 'finished_at': row.ready_at.isoformat() + 'Z'} for row in rows]
 
 
 def _claim_job(blocked_servers, active_servers):

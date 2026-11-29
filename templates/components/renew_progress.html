@@ -39,20 +39,18 @@
 </div>
 <div class="modal-overlay hidden renew-progress-overlay" id="renew-activity-modal">
     <section class="modal renew-progress-dialog renew-activity-dialog" role="dialog" aria-modal="true" aria-labelledby="renew-activity-heading" tabindex="-1">
-        <header class="modal-header"><h2 id="renew-activity-heading" data-renew-label="history">Recent operations</h2><button type="button" class="modal-close" data-renew-action="close" aria-label="{{ 'بستن' if panel_lang == 'fa' else 'Close' }}">&times;</button></header>
+        <header class="modal-header"><h2 id="renew-activity-heading" data-renew-label="activity">Activity</h2><button type="button" class="modal-close" data-renew-action="close" aria-label="{{ 'بستن' if panel_lang == 'fa' else 'Close' }}">&times;</button></header>
         <div class="modal-body renew-progress-body">
-            <p class="field-note" data-renew-label="historyNote">Renewal history stays available after closing a dialog or refreshing the page.</p>
-            <div class="renew-activity-filters" role="group" aria-label="{{ 'فیلتر وضعیت' if panel_lang == 'fa' else 'Filter status' }}">
-                <button type="button" class="btn btn-outline" data-renew-filter="pending" aria-pressed="false" data-renew-label="inProgress">In progress</button>
-                <button type="button" class="btn btn-outline" data-renew-filter="attention" aria-pressed="false" data-renew-label="attention">Needs attention</button>
-                <button type="button" class="btn btn-outline" data-renew-filter="all" aria-pressed="true" data-renew-label="all">All</button>
+            <div class="renew-activity-filters" role="group" aria-labelledby="renew-activity-heading">
+                <button type="button" class="btn btn-outline" data-renew-filter="current" aria-pressed="true" data-renew-label="current">Current</button>
+                <button type="button" class="btn btn-outline" data-renew-filter="history" aria-pressed="false" data-renew-label="history">History</button>
             </div>
             <label class="field-note" for="renew-activity-search" data-renew-label="search">Search account or operation</label>
             <input type="search" class="form-input" id="renew-activity-search" autocomplete="off">
             <p class="field-note" id="renew-activity-status" role="status" aria-live="polite"></p>
             <div id="renew-activity-list" class="renew-activity-list"></div>
         </div>
-        <footer class="renew-progress-footer"><button type="button" class="btn btn-outline" data-renew-action="refresh" data-renew-label="refresh">Refresh history</button><span class="field-note" data-renew-label="historyLimit">Latest 50 renewals · All time · Started by you</span></footer>
+        <footer class="renew-progress-footer"><button type="button" class="btn btn-outline" data-renew-action="refresh" data-renew-label="refresh">Refresh activity</button></footer>
     </section>
 </div>
 <script src="{{ url_for('static', filename='renew-progress.js') }}" nonce="{{ csp_nonce }}" defer></script>

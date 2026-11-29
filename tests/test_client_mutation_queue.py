@@ -107,6 +107,23 @@ class ClientMutationQueueTests(unittest.TestCase):
             db.session.commit()
             self.assertEqual(queue._claim_job(set(), set())[0], first[0])
 
+    def test_activity_shows_only_the_current_actors_active_and_finished_jobs(self):
+        for number, action, actor in [(1, 'renew', 0), (2, 'edit', 0), (3, 'edit', 1)]:
+            self.assertEqual(self.enqueue(number, f'user{number}', action=action, actor=actor).status_code, 202)
+        url = '/api/client-operations/renewals'
+        active = self.clients[0].get(url).get_json()
+        self.assertEqual([job['action'] for job in active['active_jobs']], ['renew', 'edit'])
+        self.assertEqual(active['finished_jobs'], [])
+        with app.app_context():
+            for job in queue.Job.query.all():
+                queue._complete(job, 200, {'success': True, 'copy_text': 'private'})
+        finished = self.clients[0].get(url).get_json()
+        self.assertEqual(finished['active_jobs'], [])
+        self.assertEqual(len(finished['finished_jobs']), 2)
+        self.assertEqual(finished['finished_jobs'][0]['email'], 'user2')
+        self.assertEqual(finished['finished_jobs'][0]['state'], 'done')
+        self.assertNotIn('private', str(finished))
+
     def test_edit_membership_and_fields_run_in_order_for_the_same_job(self):
         response = self.enqueue(4, 'old', action='edit', payload={
             'new_email': 'new', 'membership': {'mode': 'set', 'inbound_ids': [9]},

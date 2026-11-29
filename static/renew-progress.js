@@ -5,7 +5,8 @@
     if (!root) return;
     const fa = root.dataset.renewLang === 'fa';
     const labels = {
-        renew: ['Renew client', 'تمدید حساب'], history: ['Recent operations', 'عملیات اخیر'],
+        renew: ['Renew client', 'تمدید حساب'], activity: ['Activity', 'عملیات'],
+        current: ['Current', 'در حال انجام'], history: ['History', 'تاریخچه'],
         notification: ['Client notification', 'اطلاع‌رسانی به مشتری'], details: ['Technical details', 'جزئیات فنی'],
         accountInfo: ['Account information', 'اطلاعات حساب'], viewHistory: ['View in recent operations', 'پیگیری در عملیات اخیر'],
         recheck: ['Re-check status', 'بررسی مجدد وضعیت'], retrySms: ['Retry SMS', 'تلاش مجدد ارسال پیامک'],
@@ -17,9 +18,13 @@
         sendFromDashboard: ['Open the dashboard to send to the client.', 'برای ارسال به مشتری، داشبورد را باز کنید.'],
         backgroundNote: ['You can close this window. Follow progress in recent operations.', 'می‌توانید این پنجره را ببندید؛ ادامهٔ کار در عملیات اخیر قابل پیگیری است.'],
         historyNote: ['History remains available after closing a dialog or refreshing the page.', 'پس از بستن پنجره یا بارگذاری دوبارهٔ صفحه، سابقهٔ عملیات در دسترس است.'],
-        historyLimit: ['Latest 50 renewals · All time · Started by you', '۵۰ تمدید اخیر · تمام زمان‌ها · ثبت‌شده توسط شما'],
-        inProgress: ['In progress', 'در حال انجام'], attention: ['Needs attention', 'نیاز به بررسی'], all: ['All', 'همه'],
-        search: ['Search account or operation', 'جست‌وجوی حساب یا عملیات'], refresh: ['Refresh history', 'به‌روزرسانی سابقه'],
+        search: ['Search account or operation', 'جست‌وجوی حساب یا عملیات'], refresh: ['Refresh activity', 'به‌روزرسانی عملیات'],
+        add: ['Create account', 'ساخت حساب'], edit: ['Edit account', 'ویرایش حساب'],
+        jobQueued: ['Queued', 'در صف'], jobRunning: ['Running', 'در حال اجرا'],
+        jobFinished: ['Finished', 'پایان‌یافته'], jobUncertain: ['Outcome unknown', 'نتیجه نامشخص'],
+        currentEmpty: ['No active operations.', 'عملیات فعالی وجود ندارد.'],
+        noMatch: ['No matching operations.', 'عملیات منطبقی پیدا نشد.'],
+        activityChecked: ['{count} operations · Last refreshed {time}', '{count} عملیات · آخرین به‌روزرسانی {time}'],
         saved: ['Request saved', 'درخواست ثبت شد'], updating: ['Applying renewal', 'در حال اعمال تمدید'],
         recordRequest: ['Record request', 'ثبت درخواست'], apply: ['Update server', 'اعمال تغییرات در پنل'],
         acceptedUpdate: ['Server update accepted', 'درخواست تغییرات در پنل پذیرفته شد'],
@@ -61,7 +66,6 @@
         smsUnknownNote: ['This older operation has no linked delivery record. Check SMS center.', 'برای این عملیات قدیمی، سابقهٔ ارسال متصل موجود نیست؛ مرکز پیامک را بررسی کنید.'],
         network: ['Connection interrupted. The outcome is unknown; re-check this request.', 'ارتباط قطع شده است؛ نتیجه نامشخص است. همین درخواست را دوباره بررسی کنید.'],
         checking: ['Checking…', 'در حال بررسی…'], loading: ['Loading…', 'در حال دریافت…'],
-        empty: ['No matching renewals in the latest 50 operations.', 'در ۵۰ عملیات اخیر، تمدیدی مطابق این فیلتر یافت نشد.'],
         unavailable: ['History could not be refreshed. Try again.', 'سابقه به‌روز نشد؛ دوباره تلاش کنید.'],
         notFound: ['This operation is not available yet or you no longer have access. No new renewal was submitted.', 'این عملیات هنوز در دسترس نیست یا دسترسی شما تغییر کرده است. تمدید جدیدی ثبت نشد.'],
         retryBlocked: ['SMS retry is unavailable. Refresh to check its latest status.', 'تلاش مجدد پیامک ممکن نیست؛ آخرین وضعیت را به‌روز کنید.'],
@@ -95,7 +99,6 @@
         smsDuplicate: ['An existing message prevented a duplicate send.', 'به‌دلیل وجود پیام قبلی، از ارسال تکراری جلوگیری شد.'],
         smsVerificationFailed: ['The gateway could not verify the send. Review its record before retrying.', 'درگاه نتوانست ارسال را تأیید کند؛ پیش از تلاش مجدد، سابقهٔ آن را بررسی کنید.'],
         statusUpdated: ['Last recorded update: {time}', 'آخرین وضعیت ثبت‌شده: {time}'],
-        historyChecked: ['{count} renewals · Last refreshed {time}', '{count} تمدید · آخرین به‌روزرسانی {time}'],
         checkingBoth: ['Checking account and SMS gateway…', 'در حال بررسی حساب و درگاه پیامک…'],
         checkUpdated: ['Checked {time} · Status updated: {status}', 'بررسی در {time} · وضعیت به‌روز شد: {status}'],
         checkUnchanged: ['Checked {time} · No change: {status}', 'بررسی در {time} · بدون تغییر: {status}'],
@@ -132,12 +135,15 @@
     document.querySelectorAll('[data-renew-label]').forEach(el => { el.textContent = t(el.dataset.renewLabel); });
     const byId = id => document.getElementById(id);
     const operations = new Map();
+    let activeJobs = new Map();
+    let finishedJobs = [];
+    const watchedJobs = new Map();
     const busy = new Set();
     const submitting = new Set();
     const inerted = new Map();
     const checkFeedback = new Map();
     const historyState = {loaded:false,loading:false,error:null,checkedAt:null,retryAt:0,failures:0};
-    let selected = null, filter = 'all', timer = null, polling = false, opener = null;
+    let selected = null, filter = 'current', timer = null, polling = false, opener = null;
     let permitted = true;
     const activity = byId('renew-activity-modal');
     const sendDialogSelector = '#phone-choice-modal, #message-channel-choice-modal';
@@ -336,40 +342,78 @@
         text('renew-operation-network', operation.networkError || '');
     }
 
+    function activityRows(operations, activeJobs, finishedJobs, watchedJobs) {
+        const queued = new Map([...activeJobs, ...watchedJobs]);
+        const current = [], history = [];
+        for (const op of operations.values()) {
+            (op.pending || queued.has(op.operation_id) ? current : history).push(op);
+            queued.delete(op.operation_id);
+        }
+        current.push(...queued.values());
+        history.push(...finishedJobs.filter(job => !queued.has(job.job_id) && !operations.has(job.job_id)));
+        return {current, history};
+    }
+
     function renderHistory() {
         const search = byId('renew-activity-search').value.trim().toLowerCase();
         const list = byId('renew-activity-list');
-        const rows = [...operations.values()].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
-            .filter(op => (filter === 'all' || (filter === 'attention' ? op.attention : op.pending))
-                && (!search || (op.email + ' ' + op.operation_id).toLowerCase().includes(search)));
+        const groups = activityRows(operations, activeJobs, finishedJobs, watchedJobs);
+        const rows = groups[filter]
+            .filter(op => !search || (op.email + ' ' + (op.operation_id || op.job_id)).toLowerCase().includes(search))
+            .sort((a, b) => (b.created_at || b.finished_at || '').localeCompare(a.created_at || a.finished_at || ''));
         // Leave focused rows intact between polls, including keyboard navigation.
-        const signature = JSON.stringify(rows.map(op => [op.operation_id, op.state, op.final_state, op.sms, op.updated_at]));
+        const signature = JSON.stringify(rows.map(op => [op.operation_id || op.job_id, op.state, op.jobState, op.final_state, op.sms, op.updated_at]));
         if (list.dataset.signature !== signature) {
             const focusedId = document.activeElement?.dataset.renewOperation;
             list.dataset.signature = signature; list.replaceChildren();
             rows.forEach(op => {
-                const button = document.createElement('button'); button.type = 'button';
-                button.className = 'renew-activity-row'; button.dataset.renewOperation = op.operation_id;
+                const row = document.createElement(op.operation_id ? 'button' : 'div');
+                row.className = 'renew-activity-row';
+                if (op.operation_id) {
+                    row.type = 'button';
+                    row.dataset.renewOperation = op.operation_id;
+                }
                 const icon = document.createElement('span'); icon.setAttribute('aria-hidden', 'true');
-                const vm = view(op, Date.now()); mark(icon, vm.tone, vm.tone === 'primary');
+                const vm = op.operation_id ? view(op, Date.now()) : {
+                    title: t(op.action || 'activity'),
+                    tone: op.state === 'uncertain' ? 'warning' : op.state === 'done' ? 'neutral' : 'primary',
+                };
+                mark(icon, vm.tone, vm.tone === 'primary');
                 const content = document.createElement('span'); content.className = 'renew-activity-row-content';
                 const name = document.createElement('strong'); name.dir = 'ltr'; name.textContent = op.email;
                 const summary = document.createElement('span'); summary.textContent = vm.title;
-                const sms = document.createElement('small'); sms.textContent = t(notificationView(op).key);
-                const date = document.createElement('time'); date.dateTime = op.created_at || '';
-                date.textContent = op.created_at ? new Date(op.created_at).toLocaleString(fa ? 'fa-IR' : 'en-GB', {timeZone:'Asia/Tehran', dateStyle:'short', timeStyle:'short'}) : '';
-                content.append(name, summary, sms, date); button.append(icon, content); list.appendChild(button);
+                const status = document.createElement('small');
+                status.textContent = t(op.operation_id ? notificationView(op).key : {
+                    queued:'jobQueued', running:'jobRunning', done:'jobFinished', uncertain:'jobUncertain',
+                }[op.state]);
+                content.append(name, summary, status);
+                const when = op.created_at || op.finished_at;
+                if (when) {
+                    const date = document.createElement('time'); date.dateTime = when;
+                    date.textContent = new Date(when).toLocaleString(fa ? 'fa-IR' : 'en-GB', {timeZone:'Asia/Tehran', dateStyle:'short', timeStyle:'short'});
+                    content.appendChild(date);
+                }
+                row.append(icon, content); list.appendChild(row);
             });
             if (focusedId) [...list.children].find(el => el.dataset.renewOperation === focusedId)?.focus();
         }
         const message = historyState.error ? explainError(historyState.error,null,true)
             : historyState.loading && !historyState.loaded ? t('loading')
-                : !historyState.loaded ? t('loading') : !rows.length ? t('empty')
-                    : t('historyChecked',{count:rows.length,time:formatCheckTime(historyState.checkedAt)});
+                : !rows.length ? t(!historyState.loaded ? 'loading' : filter === 'current' && !search ? 'currentEmpty' : 'noMatch')
+                    : historyState.checkedAt ? t('activityChecked',{count:rows.length,time:formatCheckTime(historyState.checkedAt)}) : '';
         text('renew-activity-status', message);
-        const count = [...operations.values()].filter(op => op.pending || op.attention).length;
+        const count = groups.current.length;
         text('renew-activity-count', count > 50 ? '50+' : count);
         toggle('renew-activity-count', count > 0);
+        byId('renew-activity-trigger').classList.toggle('is-active', count > 0);
+    }
+
+    function selectActivity(tab) {
+        filter = tab;
+        activity.querySelectorAll('[data-renew-filter]').forEach(el => {
+            el.setAttribute('aria-pressed', String(el.dataset.renewFilter === tab));
+        });
+        renderHistory();
     }
 
     function show(overlay) {
@@ -473,6 +517,8 @@
             const ids = new Set(data.operations.map(op => op.operation_id));
             operations.forEach((op, id) => { if (!ids.has(id) && !submitting.has(id) && id !== selected) operations.delete(id); });
             data.operations.forEach(merge);
+            activeJobs = new Map((data.active_jobs || []).map(job => [job.job_id, job]));
+            finishedJobs = data.finished_jobs || [];
             const current = operations.get(selected);
             if (selected && !current?.localFailure
                 && (ids.has(selected) ? current?.detailUpdatedAt !== current?.updated_at : !submitting.has(selected))) {
@@ -511,7 +557,7 @@
         } finally {
             polling = false;
             historyState.loading = false;
-            const pending = [...operations.values()].some(op => op.pending);
+            const pending = activeJobs.size || watchedJobs.size || [...operations.values()].some(op => op.pending);
             const cadence = document.hidden ? 30000 : visible(root) || visible(activity) ? 1500 : pending ? 4000 : 30000;
             if (permitted) schedule(Math.max(cadence,historyState.retryAt - Date.now()));
         }
@@ -599,20 +645,18 @@
 
     document.addEventListener('click', async event => {
         const trigger = event.target.closest('#renew-activity-trigger');
-        if (trigger) { renderHistory(); show(activity); return; }
+        if (trigger) { selectActivity('current'); show(activity); return; }
         const row = event.target.closest('[data-renew-operation]');
         if (row) { open(row.dataset.renewOperation); return; }
         const filterButton = event.target.closest('[data-renew-filter]');
         if (filterButton) {
-            filter = filterButton.dataset.renewFilter;
-            document.querySelectorAll('[data-renew-filter]').forEach(el => el.setAttribute('aria-pressed', String(el === filterButton)));
-            renderHistory(); return;
+            selectActivity(filterButton.dataset.renewFilter); return;
         }
         const button = event.target.closest('[data-renew-action]');
         if (!button) return;
         switch (button.dataset.renewAction) {
         case 'close': close(); break;
-        case 'history': renderHistory(); show(activity); break;
+        case 'history': selectActivity(operations.get(selected)?.pending ? 'current' : 'history'); show(activity); break;
         case 'refresh': await refresh(true); break;
         case 'recheck': await recheck(); break;
         case 'repair': await recheck(true); break;
@@ -660,7 +704,8 @@
         begin(operation) {
             merge(Object.assign({state:'submitting',pending:true,confirmed:false,sms:{status:'waiting'},created_at:new Date().toISOString()}, operation));
             submitting.add(operation.operation_id);
-            open(operation.operation_id);
+            selectActivity('current');
+            show(activity);
         },
         updateJobState(id, state) {
             const operation = operations.get(id);
@@ -674,6 +719,15 @@
             submitting.delete(id);
             if (selected === id) render();
             schedule(0);
+        },
+        updateAccountJob(id, job) {
+            if (job) watchedJobs.set(id, {...job, job_id:id});
+            else {
+                watchedJobs.delete(id);
+                activeJobs.delete(id);
+                schedule(0);
+            }
+            renderHistory();
         },
         accept, refresh, open, close, recheck, view, syncSendDialog,
     };

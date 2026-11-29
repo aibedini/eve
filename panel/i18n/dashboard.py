@@ -2,13 +2,10 @@
 from panel.core.i18n import register
 
 FA = {
-    'Account operations: {queued} queued, {running} running': 'عملیات حساب‌ها: {queued} در صف، {running} در حال اجرا',
     'Account operation queued for {email}': 'درخواست حساب {email} وارد صف شد',
     'Account operation completed for {email}': 'عملیات حساب {email} انجام شد',
     'Account operation status is unavailable.': 'وضعیت عملیات حساب در دسترس نیست.',
     'The operation was interrupted. Check the account before trying again.': 'اجرای درخواست قطع شد. پیش از تلاش دوباره وضعیت حساب را بررسی کنید.',
-    '{email} is queued': '{email} در صف است',
-    '{email} is running': 'درخواست {email} در حال اجراست',
     'Inbound assignments changed. Other account changes could not be saved.': 'اینباندها تغییر کردند. سایر تغییرات حساب ذخیره نشدند.',
     'Showing cached packages while prices refresh': 'تا به\u200cروزرسانی قیمت\u200cها، پکیج\u200cهای ذخیره\u200cشده نمایش داده می\u200cشوند.',
     ' (filtered from {totalUnique})': ' (فیلترشده از {totalUnique})',
