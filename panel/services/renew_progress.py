@@ -120,9 +120,7 @@ def snapshot(operation, sms_log=None, *, detail=True):
                               for code in (verify.get('reason_codes') or []))),
         'attention': attention,
         'pending': operation.state in ('reserved', 'prepared', 'panel_applied', 'activation_pending')
-                   or sms in ('sending', 'queued')
-                   or (sms == 'accepted' and bool(notification['request_id'])
-                       and notification['delivery_state'] in (None, 'unknown', 'pending')),
+                   or sms in ('sending', 'queued'),
         'days': context.get('days'),
         'volume_gb': context.get('volume_gb'),
         'amount': operation.amount,

@@ -71,8 +71,15 @@ class ProgressContractTests(unittest.TestCase):
         self.assertFalse(view['pending'])
 
     def test_gateway_and_carrier_status_are_distinct(self):
-        row = SimpleNamespace(carrier_state=None, status='sent', terminal=True, successful=True)
-        self.assertEqual(renew_progress.snapshot(self.operation(), row)['sms']['status'], 'accepted')
+        row = SimpleNamespace(carrier_state=None, status='sent', terminal=True, successful=True,
+                              request_id='gateway-1')
+        for carrier_state in (None, 'unknown', 'pending'):
+            with self.subTest(carrier_state=carrier_state):
+                row.carrier_state = carrier_state
+                view = renew_progress.snapshot(self.operation(), row)
+                self.assertEqual(view['sms']['status'], 'accepted')
+                self.assertEqual(view['sms']['delivery_state'], carrier_state)
+                self.assertFalse(view['pending'])
         row.carrier_state = 'delivered'
         self.assertEqual(renew_progress.snapshot(self.operation(), row)['sms']['status'], 'delivered')
         row.carrier_state = 'failed'
