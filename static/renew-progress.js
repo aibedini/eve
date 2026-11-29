@@ -405,14 +405,22 @@
         const count = groups.current.length;
         text('renew-activity-count', count > 50 ? '50+' : count);
         toggle('renew-activity-count', count > 0);
-        byId('renew-activity-trigger').classList.toggle('is-active', count > 0);
+        updateActivityIndicator();
+    }
+
+    function updateActivityIndicator() {
+        byId('renew-activity-trigger').classList.toggle('is-active',
+            !visible(root) && visible(byId('renew-activity-count')));
     }
 
     function selectActivity(tab) {
         filter = tab;
         activity.querySelectorAll('[data-renew-filter]').forEach(el => {
-            el.setAttribute('aria-pressed', String(el.dataset.renewFilter === tab));
+            const selected = el.dataset.renewFilter === tab;
+            el.setAttribute('aria-selected', String(selected));
+            el.tabIndex = selected ? 0 : -1;
         });
+        byId('renew-activity-panel').setAttribute('aria-labelledby', 'renew-activity-tab-' + tab);
         renderHistory();
     }
 
@@ -426,11 +434,13 @@
             }
         });
         [root, activity].forEach(el => el.classList.toggle('hidden', el !== overlay));
+        updateActivityIndicator();
         overlay.querySelector('[role="dialog"]').focus();
         schedule(0);
     }
     function close() {
         [root, activity].forEach(el => el.classList.add('hidden'));
+        updateActivityIndicator();
         root.inert = false;
         inerted.forEach((value, el) => { el.inert = value; }); inerted.clear();
         if (opener && opener.isConnected && opener.getClientRects().length) opener.focus();
@@ -678,6 +688,21 @@
         }
     });
     byId('renew-activity-search').addEventListener('input', renderHistory);
+    const activityTabs = [...activity.querySelectorAll('[data-renew-filter]')];
+    byId('renew-activity-tabs').addEventListener('keydown', event => {
+        const index = activityTabs.indexOf(event.target);
+        if (index === -1) return;
+        let next;
+        if (event.key === 'Home') next = activityTabs[0];
+        else if (event.key === 'End') next = activityTabs[activityTabs.length - 1];
+        else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+            const step = (event.key === 'ArrowRight') !== fa ? 1 : -1;
+            next = activityTabs[(index + step + activityTabs.length) % activityTabs.length];
+        } else return;
+        event.preventDefault();
+        selectActivity(next.dataset.renewFilter);
+        next.focus();
+    });
     document.addEventListener('keydown', event => {
         const sendDialog = visible(root) ? openSendDialog() : null;
         const overlay = sendDialog || (visible(root) ? root : visible(activity) ? activity : null);
@@ -689,7 +714,8 @@
             else close();
         }
         if (event.key === 'Tab') {
-            const items = [...overlay.querySelectorAll('button:not(:disabled), input, summary')].filter(el => el.getClientRects().length);
+            const items = [...overlay.querySelectorAll('button:not(:disabled), input, summary')]
+                .filter(el => el.tabIndex >= 0 && el.getClientRects().length);
             const first = items[0], last = items[items.length - 1];
             if (event.shiftKey && (document.activeElement === first || !items.includes(document.activeElement))) { event.preventDefault(); last?.focus(); }
             else if (!event.shiftKey && (document.activeElement === last || !items.includes(document.activeElement))) { event.preventDefault(); first?.focus(); }
@@ -704,8 +730,8 @@
         begin(operation) {
             merge(Object.assign({state:'submitting',pending:true,confirmed:false,sms:{status:'waiting'},created_at:new Date().toISOString()}, operation));
             submitting.add(operation.operation_id);
-            selectActivity('current');
-            show(activity);
+            open(operation.operation_id);
+            renderHistory();
         },
         updateJobState(id, state) {
             const operation = operations.get(id);

@@ -41,14 +41,16 @@
     <section class="modal renew-progress-dialog renew-activity-dialog" role="dialog" aria-modal="true" aria-labelledby="renew-activity-heading" tabindex="-1">
         <header class="modal-header"><h2 id="renew-activity-heading" data-renew-label="activity">Activity</h2><button type="button" class="modal-close" data-renew-action="close" aria-label="{{ 'بستن' if panel_lang == 'fa' else 'Close' }}">&times;</button></header>
         <div class="modal-body renew-progress-body">
-            <div class="renew-activity-filters" role="group" aria-labelledby="renew-activity-heading">
-                <button type="button" class="btn btn-outline" data-renew-filter="current" aria-pressed="true" data-renew-label="current">Current</button>
-                <button type="button" class="btn btn-outline" data-renew-filter="history" aria-pressed="false" data-renew-label="history">History</button>
+            <div class="renew-activity-filters" id="renew-activity-tabs" role="tablist" aria-labelledby="renew-activity-heading">
+                <button type="button" class="btn" role="tab" id="renew-activity-tab-current" aria-controls="renew-activity-panel" aria-selected="true" data-renew-filter="current" data-renew-label="current">Current</button>
+                <button type="button" class="btn" role="tab" id="renew-activity-tab-history" aria-controls="renew-activity-panel" aria-selected="false" tabindex="-1" data-renew-filter="history" data-renew-label="history">History</button>
             </div>
-            <label class="field-note" for="renew-activity-search" data-renew-label="search">Search account or operation</label>
-            <input type="search" class="form-input" id="renew-activity-search" autocomplete="off">
-            <p class="field-note" id="renew-activity-status" role="status" aria-live="polite"></p>
-            <div id="renew-activity-list" class="renew-activity-list"></div>
+            <div id="renew-activity-panel" role="tabpanel" aria-labelledby="renew-activity-tab-current">
+                <label class="field-note" for="renew-activity-search" data-renew-label="search">Search account or operation</label>
+                <input type="search" class="form-input" id="renew-activity-search" autocomplete="off">
+                <p class="field-note" id="renew-activity-status" role="status" aria-live="polite"></p>
+                <div id="renew-activity-list" class="renew-activity-list"></div>
+            </div>
         </div>
         <footer class="renew-progress-footer"><button type="button" class="btn btn-outline" data-renew-action="refresh" data-renew-label="refresh">Refresh activity</button></footer>
     </section>

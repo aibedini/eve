@@ -99,9 +99,20 @@ body > #message-channel-choice-modal { z-index: 1110; }
     color: color-mix(in srgb, var(--warning) 45%, var(--text-primary));
     background: color-mix(in srgb, var(--warning) 20%, var(--bg-card));
 }
-.renew-activity-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 16px; }
-.renew-activity-filters .btn { flex: 1; min-height: 44px; padding-inline: 10px; white-space: normal; }
-.renew-activity-filters .btn[aria-pressed="true"] { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 16%, transparent); }
+.renew-activity-trigger.is-active svg { color: var(--warning); }
+.renew-activity-filters {
+    display: flex; gap: 4px; margin-block-end: 16px; padding: 4px;
+    border: 1px solid var(--border-color); border-radius: 12px; background: var(--bg-dark);
+}
+.renew-activity-filters .btn {
+    flex: 1; min-height: 44px; justify-content: center; padding-inline: 10px;
+    color: var(--text-secondary); background: transparent; border: 1px solid transparent;
+}
+.renew-activity-filters .btn:hover { color: var(--text-primary); background: var(--bg-card-hover); }
+.renew-activity-filters .btn[aria-selected="true"] {
+    color: var(--text-primary); border-color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 16%, var(--bg-card));
+}
 .renew-activity-list { display: flex; flex-direction: column; }
 .renew-activity-row {
     display: flex; align-items: center; gap: 12px; padding: 16px 8px; width: 100%;

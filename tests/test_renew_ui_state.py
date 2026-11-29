@@ -548,6 +548,30 @@ class RenewProgressActionsTests(unittest.TestCase):
 
 
 class AccountActivityTests(unittest.TestCase):
+    def test_renewal_opens_details_and_activity_highlight_tracks_background_work(self):
+        template = _Template(_read(os.path.join(REPO_ROOT, 'static', 'renew-progress.js')))
+        begin = template.text.split('begin(operation) {', 1)[1].split('updateJobState(', 1)[0]
+        self.assertIn('open(operation.operation_id);', begin)
+        self.assertNotIn('show(activity)', begin)
+        result = _run_node("""
+            let active = false;
+            const root = {visible:true};
+            const count = {visible:true};
+            const trigger = {classList:{toggle:(name, value) => {active = value;}}};
+            const byId = id => id === 'renew-activity-count' ? count : trigger;
+            const visible = element => element.visible;
+        """ + template.function('updateActivityIndicator'), """(() => {
+            updateActivityIndicator();
+            const inDetails = active;
+            root.visible = false;
+            updateActivityIndicator();
+            const inBackground = active;
+            count.visible = false;
+            updateActivityIndicator();
+            return [inDetails, inBackground, active];
+        })()""")
+        self.assertEqual(result, [False, True, False])
+
     def test_current_deduplicates_live_jobs_and_history_only_shows_finished_work(self):
         template = _Template(_read(os.path.join(REPO_ROOT, 'static', 'renew-progress.js')))
         result = _run_node(template.function('activityRows'), """(() => {
