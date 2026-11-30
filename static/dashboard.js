@@ -309,7 +309,8 @@
         }
 
         function buildSmsAccountLink(phone, message) {
-            return `sms:${phone.display || ('+' + phone.number)}?body=${encodeURIComponent(message)}`;
+            const plainText = message.replace(/[\p{Extended_Pictographic}\p{Emoji_Presentation}][\uFE0E\uFE0F]?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?)*/gu, '');
+            return `sms:${phone.display || ('+' + phone.number)}?body=${encodeURIComponent(plainText.trim())}`;
         }
 
         function openMessageChannelChoice(phone, onSelect, options = {}) {
@@ -450,7 +451,7 @@
                 const doSend = (channel, phone) => {
                     if (!phone) return;
                     const href = channel === 'sms'
-                        ? `sms:${phone.display || ('+' + phone.number)}?body=${encodeURIComponent(message)}`
+                        ? buildSmsAccountLink(phone, message)
                         : `https://wa.me/${phone.number}?text=${encodeURIComponent(message)}`;
                     window.open(href, '_blank', 'noopener');
                 };
@@ -518,7 +519,7 @@
                         }
                     } catch (_) { /* fall back to on-screen text */ }
                     const href = channel === 'sms'
-                        ? `sms:${phone.display || ('+' + phone.number)}?body=${encodeURIComponent(message)}`
+                        ? buildSmsAccountLink(phone, message)
                         : `https://wa.me/${phone.number}?text=${encodeURIComponent(message)}`;
                     window.open(href, '_blank', 'noopener');
                 };

@@ -244,8 +244,13 @@ def customer_package_price(package, reseller_id=None, offer=None):
 
 def customer_package_visible(package, reseller_id=None, channel='subscription', *, offer=None,
                              selection=None):
-    if not package.enabled or not package_in_catalog(package, reseller_id):
+    if not package.enabled:
         return False
+    if not package_in_catalog(package, reseller_id):
+        if channel != 'subscription' or reseller_id is not None or package.scope != 'personal':
+            return False
+        creator = db.session.get(Admin, package.created_by) if package.created_by else None
+        return bool(creator and creator.role in ('admin', 'superadmin') and package.show_on_sub)
     if channel != 'subscription' and package.is_trial:
         return False
     if channel == 'purchase':
@@ -422,7 +427,8 @@ def _build_sub_page_packages(owner, server_id=None) -> list[dict]:
       the reseller's own packages, each at its customer selling price.
       Legacy empty lists inherit publication defaults. Explicit selections
       (including none) override those defaults.
-    - No reseller (system/admin-managed): only global packages, standard price.
+    - No reseller (system/admin-managed): published global and admin-created
+      personal packages, at the standard price.
     """
     try:
         pkgs = Package.query.filter_by(enabled=True).order_by(Package.display_order, Package.id).all()

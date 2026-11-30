@@ -203,6 +203,20 @@ class PackageVisibilityTests(unittest.TestCase):
         self.assertIn('normal', names)
         self.assertIn('create-only', names)
 
+    def test_published_admin_personal_packages_are_for_system_subscriptions(self):
+        admin = Admin.query.filter_by(username='vis-test-admin').one()
+        reseller = Admin(username='vis-test-reseller-personal', role='reseller')
+        reseller.set_password('StrongVisibilityPassword123!')
+        db.session.add(reseller)
+        db.session.flush()
+        self._package('system-published', scope='personal', created_by=admin.id, show_on_sub=True)
+        self._package('system-hidden', scope='personal', created_by=admin.id, show_on_sub=False)
+        self._package('reseller-published', scope='personal', created_by=reseller.id, show_on_sub=True)
+        self._package('assigned', scope='assigned', assigned_reseller_ids=f'[{reseller.id}]', show_on_sub=True)
+        self.assertEqual({p['name'] for p in _build_sub_page_packages(None)}, {'system-published'})
+        self.assertEqual({p['name'] for p in _build_sub_page_packages(reseller)},
+                         {'reseller-published', 'assigned'})
+
     def test_reseller_without_override_inherits_published_allowed_packages(self):
         reseller = Admin(
             username='vis-test-reseller-inherit', role='reseller',

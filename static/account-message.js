@@ -166,7 +166,8 @@
     }
 
     function buildSms(phone, message) {
-        return `sms:${phone.display || ('+' + phone.number)}?body=${encodeURIComponent(message)}`;
+        const plainText = message.replace(/[\p{Extended_Pictographic}\p{Emoji_Presentation}][\uFE0E\uFE0F]?\p{Emoji_Modifier}?(?:\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?)*/gu, '');
+        return `sms:${phone.display || ('+' + phone.number)}?body=${encodeURIComponent(plainText.trim())}`;
     }
 
     // ── Phone-choice modal (singleton, fresh per call) ───────────────────

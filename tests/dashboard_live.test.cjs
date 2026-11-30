@@ -87,6 +87,22 @@ const payload = (revision, inbounds, mode = 'full', removed = []) => ({ success:
     sync: { revision, mode, since: revision - 1 }, inbounds, removed, servers: [], stats: {} });
 const flush = async () => { await Promise.resolve(); await Promise.resolve(); };
 
+test('native SMS composer receives plain account text and keeps Persian and the link', () => {
+    const { sandbox, source } = fixture();
+    const phone = {number: '989121234567'};
+    const body = '🔰 Example\n👩🏽‍💻 بازنشانی می‌شود\n🔗 https://eve.test/s/9/example';
+    const shared = fs.readFileSync(path.join(root, 'static/account-message.js'), 'utf8');
+    const sharedSms = shared.match(/    function buildSms\(phone, message\) \{[\s\S]*?\n    \}/)[0];
+    const dashboardSms = source.match(/        function buildSmsAccountLink\(phone, message\) \{[\s\S]*?\n        \}/)[0];
+    vm.runInContext(sharedSms + dashboardSms, sandbox);
+    for (const build of [sandbox.buildSms, sandbox.buildSmsAccountLink]) {
+        const href = build(phone, body);
+        assert.equal(href.split('?')[0], 'sms:+989121234567');
+        assert.equal(new URL(href).searchParams.get('body'),
+            'Example\n بازنشانی می‌شود\n https://eve.test/s/9/example');
+    }
+});
+
 test('No Phone intersects server and expiry filters and accepts phones in either source', () => {
     const f = fixture();
     const phone = { checked: true };
