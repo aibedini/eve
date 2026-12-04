@@ -291,6 +291,38 @@ comfortable zone (see `docs/performance/SCHEDULING_BENCHMARK.md`), the 2 s caden
 lowered, panel read latency grows toward the cadence, or `saturation_events` /
 `queue_delay_ms_max` in `/api/doctor` start showing bursts rather than a steady floor.
 
+## 3x-ui traffic snapshot trial
+
+Set `EVE_TRAFFIC_SNAPSHOT_SHADOW_SERVERS=12,19` to sample those server IDs on
+the per-server refresh path. The trial is off by default. It runs on the audited
+3.12 profile and adds one bounded read per successful polling cycle. Remove the
+setting to stop sampling. Dashboard data still comes from the existing inbounds
+and onlines reads.
+
+Filter the worker log for `trafficSnapshot shadow`. Compare samples with
+`structure=omitted` to estimate steady-state savings. `legacy_body_bytes`
+totals the decoded response bodies from inbounds and onlines, including fallback
+responses. `snapshot_body_bytes` measures the one decoded snapshot response.
+`saved_body_bytes` estimates the difference if the two legacy reads were
+replaced. It can be negative when the snapshot includes complete structure.
+HTTP compression, status reads and network framing are outside this comparison.
+
+The `inbound_diff` and `client_diff` counts include missing rows and different
+upload or download counters. Shared clients count once per owning traffic row,
+including when the list endpoint repeats their counters in sibling inbounds.
+`online_diff` counts emails present in only one response. Reads happen in
+sequence, so active traffic and online transitions can
+produce temporary differences. Check repeated samples before treating a mismatch
+as a schema or accounting issue. A new panel session or changed revision sends a
+full snapshot again.
+
+A local v3.12.0 SQLite run with 1,000 synthetic clients across two inbounds
+measured 773,010 legacy body bytes, 683,461 bytes on the initial snapshot, and
+221,576 bytes after the revision was reused. The warm snapshot was 71.3% smaller
+than the legacy responses. The fixture included shared clients and a retained
+traffic row. All three samples agreed on inbound counters, client counters and
+online emails. This measures an idle fixture with decoded bodies.
+
 ## Tests
 
 `tests/test_server_polling.py` (67 tests): cadence and TTL, the WARM band and its

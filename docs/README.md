@@ -93,6 +93,10 @@ relative link does not resolve.
 - [📨 SMS Gateway — Delivery-Confirmation Integration Spec](SMS_GATEWAY_DELIVERY_SPEC.md) - SMS_GATEWAY_DELIVERY_SPEC.md
 - [SMS operations trace: EVE run → gateway → device → carrier → callback](sms-operations-trace-v1.md) - sms-operations-trace-v1.md
 
+## API contracts
+
+- [Eve God AI v1](contracts/eve-god-ai-v1.md)
+
 ## BNQO control plane
 
 - [BNQO — API Design (Phase 0)](bnqo/API.md) - bnqo/API.md

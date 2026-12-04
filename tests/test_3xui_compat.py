@@ -8,6 +8,8 @@ from unittest.mock import patch
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
+import requests
+
 
 _DB_FILE = tempfile.NamedTemporaryFile(suffix='.db', delete=False)
 _DB_FILE.close()
@@ -300,15 +302,15 @@ class ProfileSelectionTests(unittest.TestCase):
         self.assertIs(select_profile(normalize_version('3.7.0'))[0], PROFILE_XUI_3_7)
         self.assertIs(select_profile(normalize_version('3.7.9'))[0], PROFILE_XUI_3_7)
         self.assertIs(select_profile(normalize_version('3.8.0'))[0], PROFILE_XUI_3_8)
-        for minor in (9, 10, 11):
+        for minor in (9, 10, 11, 12):
             profile, certification, warnings = select_profile(normalize_version(f'3.{minor}.0'))
             self.assertEqual(profile.name, f'xui_3_{minor}')
             self.assertEqual(certification, 'supported')
             self.assertEqual(warnings, [])
         self.assertIs(select_profile(normalize_version('3.8.1'))[0], PROFILE_XUI_3_8)
 
-    def test_future_versions_never_inherit_the_311_profile(self):
-        for raw in ('3.12.0', '3.12.9', '4.0.0', '5.1.0'):
+    def test_future_versions_never_inherit_the_312_profile(self):
+        for raw in ('3.13.0', '3.13.9', '4.0.0', '5.1.0'):
             profile, certification, warnings = select_profile(normalize_version(raw))
             self.assertIs(profile, PROFILE_BASELINE_V3, raw)
             self.assertNotEqual(profile.name, PROFILE_XUI_3_8.name, raw)
@@ -598,6 +600,78 @@ class SubscriptionPathAuthorityTests(unittest.TestCase):
         self.assertEqual(paths['sub_path'], '/configured-sub/')
         self.assertEqual(paths['source'], 'configured')
         self.assertFalse(paths['fallback'])
+
+
+class TrafficSnapshotTrialTests(unittest.TestCase):
+    def test_reuses_revision_and_compares_fresh_counters(self):
+        from panel.adapters.xui_traffic_snapshot import TrafficSnapshotTrial
+
+        server = SimpleNamespace(id=12, host='https://panel.example/private/')
+        session = requests.Session()
+        logger = mock.Mock()
+        revision = 'a' * 64
+        snapshot = {
+            'version': 1,
+            'revision': revision,
+            'structure': {'inbounds': [{'id': 1}], 'attachments': []},
+            'inboundTraffic': [{'id': 1, 'up': 1, 'down': 2}, {'id': 2, 'up': 0, 'down': 0}],
+            'clients': [{'inboundId': 1, 'email': 'USER', 'up': 1, 'down': 2}],
+            'onlineTree': {'guid': ['USER']},
+        }
+        warm_snapshot = {key: value for key, value in snapshot.items() if key != 'structure'}
+        warm_snapshot['clients'] = [{'inboundId': 1, 'email': 'USER', 'up': 3, 'down': 2}]
+        warm_snapshot['onlineTree'] = {}
+        warm_snapshot['onlineEmails'] = []
+        traffic = {'inboundId': 1, 'email': 'user', 'up': 1, 'down': 2}
+        inbounds = [
+            {'id': 1, 'up': 1, 'down': 2, 'clientStats': [traffic]},
+            {'id': 2, 'up': 0, 'down': 0, 'clientStats': [traffic]},
+        ]
+        online = {'emails': {'user'}, 'pairs': set()}
+        with patch.dict(os.environ, {'EVE_TRAFFIC_SNAPSHOT_SHADOW_SERVERS': ' 12, 19 '}), \
+                patch.object(session, 'get', side_effect=[
+                    _Response(200, {'success': True, 'obj': snapshot}),
+                    _Response(200, {'success': True, 'obj': warm_snapshot}),
+                ]) as get:
+            for _ in range(2):
+                trial = TrafficSnapshotTrial.for_server(server, session)
+                hook, = trial.polling_session.hooks['response']
+                hook(_Response(200, text='x' * 1000))
+                hook(_Response(200, text='x' * 100))
+                trial.compare(inbounds, online, None, logger)
+
+            self.assertIsNone(get.call_args_list[0].kwargs['params'])
+            self.assertEqual(get.call_args_list[1].kwargs['params'], {'revision': revision})
+            self.assertEqual(get.call_args.args[0], server.host + 'panel/api/inbounds/trafficSnapshot')
+            self.assertFalse(get.call_args.kwargs['allow_redirects'])
+
+        cold, warm = [call.args[1:] for call in logger.info.call_args_list]
+        self.assertEqual(cold[1:4], ('full', 2, 1100))
+        self.assertEqual(cold[6:8], (2, 1))
+        self.assertEqual(cold[-3:], (0, 0, 0))
+        self.assertEqual(warm[1], 'omitted')
+        self.assertEqual(warm[5], 1100 - warm[4])
+        self.assertEqual(warm[-3:], (0, 1, 1))
+        self.assertEqual(session.hooks['response'], [])
+
+    def test_disabled_trial_and_failed_snapshot_leave_the_next_poll_cold(self):
+        from panel.adapters.xui_traffic_snapshot import TrafficSnapshotTrial
+
+        server = SimpleNamespace(id=12, host='https://panel.example/')
+        session = requests.Session()
+        logger = mock.Mock()
+        with patch.dict(os.environ, {'EVE_TRAFFIC_SNAPSHOT_SHADOW_SERVERS': ''}):
+            self.assertIsNone(TrafficSnapshotTrial.for_server(server, session))
+        with patch.object(session, 'get', side_effect=[
+            requests.Timeout(), _Response(404),
+        ]) as get:
+            for _ in range(2):
+                trial = TrafficSnapshotTrial(server, session)
+                for _ in range(2):
+                    trial._measure_legacy(_Response(200))
+                trial.compare([], {'emails': set(), 'pairs': set()}, None, logger)
+            self.assertTrue(all(call.kwargs['params'] is None for call in get.call_args_list))
+        self.assertEqual(logger.info.call_args.args[-1], 404)
 
 
 if __name__ == '__main__':

@@ -195,6 +195,10 @@ MAPPING = (
         ['tests.test_regression_matrix', 'tests.test_renew_enable',
          'tests.test_renew_activation_layers'],
     )),
+    ('panel/adapters/xui_traffic_snapshot.py', (
+        ['tests.test_3xui_compat'],
+        ['tests.test_server_polling', 'tests.test_renew_consistency'],
+    )),
     ('panel/services/panel_capabilities.py', (
         # The planner that decides which panel API a mutation may use. Nothing ran
         # when it changed before this entry existed, which is how a capability

@@ -31,6 +31,7 @@ from panel.adapters.xui import (
     v3_reset_client,
     v3_update_client,
 )
+from panel.adapters.xui_traffic_snapshot import TrafficSnapshotTrial
 from panel.core import (
     memory_probe,
     panel_limits,
@@ -1767,7 +1768,9 @@ def _fetch_and_update_server_data_inner(server_id: int):
     if error:
         raise RuntimeError(error)
 
-    inbounds, fetch_error, detected_type = fetch_inbounds(session_obj, server.host, server.panel_type)
+    trial = TrafficSnapshotTrial.for_server(server, session_obj)
+    polling_session = trial.polling_session if trial is not None else session_obj
+    inbounds, fetch_error, detected_type = fetch_inbounds(polling_session, server.host, server.panel_type)
     if fetch_error:
         raise RuntimeError(fetch_error)
     raw_client_rows = 0
@@ -1787,13 +1790,15 @@ def _fetch_and_update_server_data_inner(server_id: int):
         counts={'servers': 1, 'inbounds': len(inbounds) if isinstance(inbounds, list) else 0,
                 'raw_client_rows': raw_client_rows, 'inflight_work': 1})
 
-    online_index, _ = fetch_onlines(session_obj, server.host, server.panel_type)
+    online_index, online_error = fetch_onlines(polling_session, server.host, server.panel_type)
     status_payload, status_error, _status_type = fetch_server_status(session_obj, server.host, server.panel_type)
-    resolve_server_compatibility(
+    compatibility = resolve_server_compatibility(
         server,
         session_obj=session_obj,
         status_payload=status_payload,
     )
+    if trial is not None and compatibility.profile.traffic_snapshot:
+        trial.compare(inbounds, online_index, online_error, app.logger)
     # This bounded-TTL settings read supplies authoritative 3.8 subscription
     # paths before process_inbounds builds links. The public request path remains
     # network-free and consumes this cache only.

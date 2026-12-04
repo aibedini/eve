@@ -1,7 +1,7 @@
 # 3x-ui Endpoint Registry
 
 > Reference for the 3x-ui panel API endpoints used by EVE, plus routes added
-> through v3.11.0. Methods below describe the v3.11.0 contract unless marked
+> through v3.12.0. Methods below describe the v3.12.0 contract unless marked
 > legacy.
 > Used by EVE's version-aware routing (`panel/services/panel_capabilities.py`,
 > `panel/services/xui_compat.py`, `panel/adapters/xui.py`).
@@ -20,7 +20,8 @@
 | 3.9 | v3.9.0 – v3.9.x | Inbound update no longer mutates clients; native attach/detach required; renewal preview added |
 | 3.10 | v3.10.0 – v3.10.x | MASQUE and XDRIVE; existing panel API routes retained |
 | 3.11 | v3.11.0 – v3.11.x | Per-client host rules, subId lookup, kernel AmneziaWG readiness |
-| 3.12+ | v3.12.0+ | Uncertified — EVE uses baseline + probe |
+| 3.12 | v3.12.0 – v3.12.x | Existing EVE contracts retained. Adds MCP, multi-device WireGuard, traffic snapshots and node controls. |
+| 3.13+ | v3.13.0+ | Baseline profile and runtime probe pending compatibility review |
 
 ## Authentication
 
@@ -34,7 +35,7 @@ Response: Set-Cookie: 3x-ui=<session>; ...
 
 All subsequent requests carry the session cookie. The `/panel/api/*` POST
 endpoints also require a CSRF-like header when the panel's middleware is
-active; EVE sends `X-Requested-With: XMLHttpRequest` on every request.
+active. EVE fetches `/csrf-token` and sends `X-CSRF-Token` on supported panels.
 
 ### Bearer token (v3.7+)
 
@@ -92,7 +93,7 @@ in `internal/web/controller/api.go`). Token scope restricts which
 | POST | `/panel/api/inbounds/:id/resetClientTraffic/:email` | legacy | Reset one client's traffic |
 | POST | `/panel/api/inbounds/:id/delClient/:uuid` | legacy | Delete client from inbound |
 | GET | `/panel/api/inbounds/createbackup` | legacy | Ask 3x-ui to send a backup to its Telegram admins |
-| POST | `/panel/api/inbounds/setEnable/:id` | ≤v3.8 | Change inbound enable state |
+| POST | `/panel/api/inbounds/setEnable/:id` | Current | Change inbound enable state |
 
 ### Client management (v3.1+ — first-class API)
 
@@ -138,6 +139,48 @@ an inbound's client membership or client fields. EVE uses the first-class
 client add endpoint even for a single inbound and native attach/detach
 and verifies the returned client list if an older-panel fallback runs. A
 successful HTTP response alone is not evidence that membership changed.
+
+### Additional operations in v3.12.0
+
+[The tagged OpenAPI document](https://github.com/MHSanaei/3x-ui/blob/v3.12.0/docs/public/openapi.json)
+declares 224 method/path pairs, including 210 under `/panel/api`. Compared with
+v3.11.0 it adds the 25 pairs below and retains the previous 199 pairs.
+Paths in the table are relative to `/panel/api`. EVE's adapter continues using
+its existing REST operations for client lifecycle, panel status and backups.
+
+| Area | Added method and path |
+|------|-----------------------|
+| Inbounds | `GET /inbounds/trafficSnapshot` |
+| Server | `GET /server/networkInterfaces`, `GET /server/overviewHistory/{bucket}` |
+| Client lookup and writes | `GET /clients/attachCandidates`, `GET /clients/get`, `POST /clients/update`, `POST /clients/del`, `GET /clients/bulkAttach/{id}` |
+| WireGuard devices | `GET /clients/wireguardDevices`, `POST /clients/wireguardDevices`, `PUT /clients/wireguardDevices/limit`, `PATCH /clients/wireguardDevices/{deviceId}`, `DELETE /clients/wireguardDevices/{deviceId}` |
+| Client history and policy | `GET /clients/usageHistory/{email}`, `POST /clients/groups/{name}/hosts`, `POST /clients/hwids/{email}/{id}/block` |
+| Nodes | `POST /nodes/restartXray/{id}`, `POST /nodes/restartPanel/{id}` |
+| REALITY watch | `GET /realityWatch/list`, `GET /realityWatch/status/{id}`, `POST /realityWatch/save/{id}`, `POST /realityWatch/switch/{id}`, `POST /realityWatch/test` |
+| MCP and notifications | `POST /mcp`, `POST /setting/testWechat` |
+
+The new `get`, `update`, and `del` variants accept an email query parameter.
+EVE currently uses the path variants. Its delete helper sends `keepTraffic=1`
+when the caller requests it. The existing `GET /sub-balancers` gains
+`problems[]` diagnostics in this release.
+
+### Upstream MCP
+
+3x-ui serves stateless Streamable HTTP with JSON-RPC at `POST /panel/api/mcp`,
+under the same configured web base path as REST. Enable it in Settings →
+Security → API Token. With an authorized credential it returns 404 while disabled.
+The v3.12.0 route middleware accepts an admin bearer or an authenticated panel
+session with CSRF checks. Its monitor, node-sync and node-admin scope allowlists
+exclude `/mcp`, so those tokens receive 403 at the outer request.
+
+There are 44 tools across `clients`, `inbounds`, `server`, and `panel`, including
+the always-registered `get_openapi_spec` and `call_api`. `?toolsets=clients,inbounds`
+filters discovery to those groups and the two shared tools. Inner calls go
+through the same REST router with the caller's credentials. `call_api` accepts
+GET, POST, PUT and DELETE. The WireGuard device PATCH operation is available
+over REST. EVE integrates with the panel over REST today.
+See [MCP tool registration](https://github.com/MHSanaei/3x-ui/blob/v3.12.0/internal/web/mcp/tools.go)
+and [route and scope enforcement](https://github.com/MHSanaei/3x-ui/blob/v3.12.0/internal/web/controller/api.go).
 
 ### Subscription (all versions)
 
@@ -196,8 +239,8 @@ EVE maps each detected panel version to a `RenewStrategy` (see
 | `V3_NODE_PENDING` | v3.3.1 – v3.4.0 | `/panel/api/clients/*` | Update response has `nodePending` |
 | `V3_BULK_ENABLE` | v3.4.1 – v3.6 | `/panel/api/clients/*` | `bulkEnable`/`bulkAdjust` available |
 | `V3_SCOPED` | v3.7 | `/panel/api/clients/*` | Scoped tokens, `limitHwid` preservation |
-| `V3_CURRENT` | v3.8 | `/panel/api/clients/*` | Bearer 401, partial-write awareness |
-| `UNKNOWN_FUTURE` | v3.9+ | Probe-only | Inherits nothing; uses only proven capabilities |
+| `V3_CURRENT` | v3.8 – v3.12 | `/panel/api/clients/*` | Bearer 401, partial-write awareness |
+| `UNKNOWN_FUTURE` | v3.13+ | Probe-only | Uses only proven capabilities |
 | `BLOCKED` | Any | None | Auth/scope/transport failure; no mutation allowed |
 
 ### Evidence discipline
@@ -213,7 +256,7 @@ Eve recognizes the archive by its `PGDMP` header and saves it as `.dump`.
 This is a source audit of registered routes. Verification against running
 panels is needed to establish behavior for individual builds and configurations.
 
-The `KNOWN_BEHAVIOUR_CEILING` in `panel_capabilities.py` is `(3, 11)`.
+The `KNOWN_BEHAVIOUR_CEILING` in `panel_capabilities.py` is `(3, 12)`.
 Versions above this ceiling **never inherit** the newest certified profile.
 They start with baseline capabilities and only gain features that the runtime
 probe proves exist. This prevents silent breakage when a new 3x-ui version
@@ -221,7 +264,7 @@ changes or removes an endpoint.
 
 ### Certified families
 
-Families `(3, 7)` through `(3, 11)` carry explicit profiles in `xui_compat.py`.
+Families `(3, 7)` through `(3, 12)` carry explicit profiles in `xui_compat.py`.
 Families `(3, 1)` through `(3, 6)`
 use the baseline profile, which is proven-correct legacy behaviour.
 
