@@ -935,6 +935,7 @@ RENEWAL_EVENT_TYPES = (
     'package_change',
     'expiry_extension',
     'inferred_reset',
+    'terms_correction',
 )
 RENEWAL_EVENT_SOURCES = (
     'explicit_renew',
@@ -989,6 +990,8 @@ class RenewalEvent(db.Model):
     granted_volume_bytes = db.Column(db.BigInteger, nullable=True)
     previous_expiry_at = db.Column(db.DateTime, nullable=True)
     new_expiry_at = db.Column(db.DateTime, nullable=True)
+    previous_expiry_ms = db.Column(db.BigInteger, nullable=True)
+    new_expiry_ms = db.Column(db.BigInteger, nullable=True)
     traffic_reset = db.Column(db.Boolean, nullable=False,
                               default=False, server_default=db.text('false'))
     is_unlimited_volume = db.Column(db.Boolean, default=False)

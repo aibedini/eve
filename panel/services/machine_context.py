@@ -176,6 +176,7 @@ def service_views(owners):
 
 def renewal_rows(owner):
     rows = RenewalEvent.query.filter_by(server_id=owner.server_id, client_uuid=owner.client_uuid, verified=True)
+    rows = rows.filter(RenewalEvent.event_type != 'terms_correction')
     since = ownership_started(owner)
     return rows.filter(RenewalEvent.renewed_at >= since) if since else rows
 

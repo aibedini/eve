@@ -1122,5 +1122,45 @@ class RenewConsistencyTests(unittest.TestCase):
                          int(expected['totalGB']))
 
 
+    def test_edit_history_records_confirmed_terms_without_opening_a_renewal_cycle(self):
+        from panel.services.usage_intelligence.events import latest_cycle_boundary
+
+        before = {**_raw_client(EMAIL, cap=20 * GB, expiry=-31 * 86400000),
+                  'subId': 'terms-correction-test'}
+        after = {**before, 'totalGB': 25 * GB, 'expiryTime': 0}
+        edit_url = '/api/client/%d/%d/%s/edit' % (self.server.id, INBOUND_ID, EMAIL)
+        with mock.patch.object(xui_adapter, 'read_authoritative_client_settings',
+                               side_effect=[(True, before), (True, before), (True, after), (True, after)]):
+            response = self.http.post(edit_url, json={'new_email': EMAIL, 'comment': 'updated'})
+            self.assertTrue(response.get_json()['success'], response.get_json())
+            self.assertEqual(self.panel.applied['totalGB'], before['totalGB'])
+            self.assertEqual(self.panel.applied['expiryTime'], before['expiryTime'])
+            for _ in range(2):
+                response = self.http.post(edit_url, json={
+                    'new_email': EMAIL, 'totalGB': 25, 'expiryTime': 0,
+                })
+                self.assertTrue(response.get_json()['success'], response.get_json())
+
+        correction = RenewalEvent.query.filter_by(
+            server_id=self.server.id, sub_id=before['subId'], event_type='terms_correction',
+        ).one()
+        self.assertTrue(correction.verified)
+        self.assertIsNone(latest_cycle_boundary(self.server.id, before['subId']))
+        db.session.add(RenewalEvent(
+            server_id=self.server.id, sub_id=before['subId'], event_type='inferred_reset',
+            volume_bytes=20 * GB, verified=False,
+        ))
+        db.session.commit()
+        data = self.http.get(f"/sub/history/{self.server.id}/{before['subId']}").get_json()
+        self.assertEqual(data['renewals'], [])
+        self.assertEqual(data['corrections'], [{
+            'changed_at': correction.renewed_at.isoformat() + 'Z',
+            'previous_volume_limit_bytes': 20 * GB, 'new_volume_limit_bytes': 25 * GB,
+            'previous_expiry_ms': -31 * 86400000, 'new_expiry_ms': 0,
+        }])
+        other = self.http.get(f'/sub/history/{self.server.id}/other-account').get_json()
+        self.assertEqual(other['corrections'], [])
+
+
 if __name__ == '__main__':
     unittest.main()

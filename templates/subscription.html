@@ -756,8 +756,7 @@
                 <button data-onclick="switchHistoryPeriod('month')" id="hist-tab-month" class="hist-tab-btn px-3 py-1.5 text-xs font-medium rounded-lg text-muted hover:bg-white/5 hover:text-white transition-colors">{{ 'ماهانه' if is_fa else 'Monthly' }}</button>
             </div>
 
-            <!-- Renewal Events -->
-            <div id="renewal-events-container" class="mb-4 space-y-2 hidden"></div>
+            <ul id="renewal-events-container" class="sub-history-events hidden" role="list"></ul>
 
             <!-- Table -->
             <div id="history-table-container">
@@ -1589,6 +1588,7 @@
             const opts = period === 'month'
                 ? { year: 'numeric', month: 'long' }
                 : { year: 'numeric', month: 'long', day: 'numeric' };
+            if (period === 'time') Object.assign(opts, { hour: '2-digit', minute: '2-digit' });
             // This page does not extend base.html, so window.EveDate is not
             // guaranteed to exist — fall back to a plain Intl formatter.
             if (window.EveDate) return EveDate.formatDate(isoStr, opts);
@@ -1653,7 +1653,8 @@
                     return;
                 }
 
-                const page = { rows: data.history || [], renewals: data.renewals || [], pageInfo: data.page_info || {} };
+                const page = { rows: data.history || [], renewals: data.renewals || [],
+                    corrections: data.corrections || [], pageInfo: data.page_info || {} };
                 if (append) {
                     _historyPages = _historyPages.slice(0, _historyPage + 1);
                     _historyPages.push(page);
@@ -1696,7 +1697,7 @@
                     existing.volume_bytes = Number(existing.volume_bytes || 0) + Number(renewal.volume_bytes || 0);
                 }
             });
-            renderHistoryRenewals(page.renewals || []);
+            renderHistoryEvents(page.renewals || [], page.corrections || []);
             const pageRows = _historyRows;
 
             tbody.innerHTML = pageRows.map(row => {
@@ -1714,7 +1715,7 @@
                     ? (renewal.is_unlimited_volume ? (IS_FA?'نامحدود':'Unlimited') : fmtBytes(renewal.volume_bytes))
                     : '';
                 const renewedTag = renewal
-                    ? `<div class="font-semibold text-success" style="font-size:.65rem; margin-top:2px;">${IS_FA?'تمدید':'Renewed'} · ${renewalVolume}</div>`
+                    ? `<div class="sub-history-renewal-note text-success">${IS_FA?'تمدید':'Renewed'} · ${renewalVolume}</div>`
                     : '';
                 return `<tr class="hover:bg-white/5 transition-colors" style="direction:rtl;">
                     <td class="px-3 py-2 text-muted whitespace-nowrap text-right">${dateLabel}${renewedTag}</td>
@@ -1763,20 +1764,63 @@
             }
         }
 
-        function renderHistoryRenewals(renewals) {
+        function renderHistoryEvents(renewals, corrections) {
             const container = document.getElementById('renewal-events-container');
             if (!container) return;
-            if (!renewals.length) { container.classList.add('hidden'); container.innerHTML = ''; return; }
-            container.classList.remove('hidden');
-            container.innerHTML = renewals.map(r => {
-                const volText = r.is_unlimited_volume ? (IS_FA?'نامحدود':'Unlimited') : fmtBytes(r.volume_bytes);
-                const timeText = r.is_unlimited_time ? (IS_FA?'نامحدود':'Unlimited') : (r.days!=null?(IS_FA?`${r.days} روز`:`${r.days} days`):'—');
-                return `<div class="flex items-center px-3 py-1.5 rounded-lg bg-success/10 border border-success/20" style="font-size:.75rem;line-height:1.4;flex-wrap:wrap;gap:6px;">
-                    <svg class="text-success shrink-0" style="width:13px;height:13px;" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path></svg>
-                    <span class="font-semibold text-success">${IS_FA?'تمدید شد':'Renewed'} — ${fmtJalali(r.renewed_at, 'day')}</span>
-                    <span class="text-muted">· ${IS_FA?'حجم':'Vol'}: ${volText} · ${IS_FA?'مدت':'Duration'}: ${timeText}</span>
-                </div>`;
-            }).join('');
+            const unlimited = IS_FA ? 'نامحدود' : 'Unlimited';
+            const number = new Intl.NumberFormat(IS_FA ? 'fa-IR' : 'en', { maximumFractionDigits: 2 });
+            const formatVolume = value => value === 0 ? unlimited : fmtBytes(value);
+            const formatDays = value => number.format(value) + (IS_FA ? ' روز' : ' days');
+            const formatExpiry = value => {
+                if (value === 0) return unlimited;
+                if (value < 0) return formatDays(-value / 86400000) +
+                    (IS_FA ? ' از اولین استفاده' : ' from first use');
+                const date = new Date(value);
+                return Number.isNaN(date.getTime()) ? '—' : fmtJalali(date.toISOString(), 'time');
+            };
+            // Isolate standalone values so Latin units and dates stay in order in RTL.
+            const isolate = value => '\u2068' + value + '\u2069';
+            const fromTo = (before, after) => (IS_FA ? 'از ' : 'From ') + isolate(before) +
+                (IS_FA ? ' به ' : ' to ') + isolate(after);
+            const events = [
+                ...renewals.map(r => ({ date: r.renewed_at, details: [[
+                    r.is_unlimited_volume ? unlimited : (r.volume_bytes != null ? isolate(fmtBytes(r.volume_bytes)) : ''),
+                    r.is_unlimited_time ? unlimited : (r.days != null ? formatDays(r.days) : ''),
+                ].filter(Boolean).join(' · ')] })),
+                ...corrections.map(r => ({ date: r.changed_at, correction: true, details: [
+                    r.previous_volume_limit_bytes == null ? '' : (IS_FA ? 'حجم · ' : 'Data · ') +
+                        fromTo(formatVolume(r.previous_volume_limit_bytes), formatVolume(r.new_volume_limit_bytes)),
+                    r.previous_expiry_ms == null ? '' : (IS_FA ? 'زمان انقضا · ' : 'Expiry · ') +
+                        fromTo(formatExpiry(r.previous_expiry_ms), formatExpiry(r.new_expiry_ms)),
+                ].filter(Boolean) })),
+            ].sort((a, b) => b.date.localeCompare(a.date));
+
+            container.replaceChildren(...events.map(event => {
+                const row = document.createElement('li');
+                const icon = document.createElement('i');
+                icon.className = event.correction ? 'ph ph-pencil-simple sub-history-event-icon' :
+                    'ph ph-arrow-clockwise sub-history-event-icon sub-history-event-icon--renewal';
+                icon.setAttribute('aria-hidden', 'true');
+                const content = document.createElement('div');
+                const heading = document.createElement('div');
+                heading.className = 'sub-history-event-heading';
+                const title = document.createElement('strong');
+                title.textContent = event.correction ? (IS_FA ? 'اصلاح اشتراک' : 'Subscription corrected') :
+                    (IS_FA ? 'تمدید اشتراک' : 'Subscription renewed');
+                const date = document.createElement('time');
+                date.dateTime = event.date;
+                date.textContent = fmtJalali(event.date, 'day');
+                heading.append(title, date);
+                content.append(heading);
+                event.details.filter(Boolean).forEach(value => {
+                    const details = document.createElement('span');
+                    details.textContent = value;
+                    content.append(details);
+                });
+                row.append(icon, content);
+                return row;
+            }));
+            container.classList.toggle('hidden', events.length === 0);
         }
 
         function closePopupAnnouncement() {

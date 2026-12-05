@@ -68,7 +68,8 @@ def record_renewal_event(*, server_id, sub_id, event_type='inferred_reset', sour
                          previous_volume_limit_bytes=None, new_volume_limit_bytes=None,
                          previous_remaining_bytes=None, carried_over_bytes=None,
                          granted_volume_bytes=None, previous_expiry_at=None,
-                         new_expiry_at=None, traffic_reset=False,
+                         new_expiry_at=None, previous_expiry_ms=None, new_expiry_ms=None,
+                         traffic_reset=False,
                          is_unlimited_volume=False, is_unlimited_time=False,
                          verified=False, verified_at=None):
     """Insert one business event; returns the row (existing one on an idempotent retry).
@@ -107,6 +108,8 @@ def record_renewal_event(*, server_id, sub_id, event_type='inferred_reset', sour
         granted_volume_bytes=_as_int(granted_volume_bytes),
         previous_expiry_at=_as_naive(previous_expiry_at),
         new_expiry_at=_as_naive(new_expiry_at),
+        previous_expiry_ms=_as_int(previous_expiry_ms),
+        new_expiry_ms=_as_int(new_expiry_ms),
         traffic_reset=bool(traffic_reset),
         is_unlimited_volume=bool(is_unlimited_volume),
         is_unlimited_time=bool(is_unlimited_time),
@@ -175,6 +178,25 @@ def record_verified_renewal(*, server_id, sub_id, operation_id=None, email=None,
         verified=True,
         verified_at=renewed_at or datetime.utcnow(),
     )
+
+
+def record_terms_correction(*, server_id, client_uuid, before, after, fields):
+    """Record confirmed manual changes without opening a new renewal cycle."""
+    changes = {}
+    for field, suffix in (('totalGB', 'volume_limit_bytes'), ('expiryTime', 'expiry_ms')):
+        if field not in fields:
+            continue
+        previous = _as_int(before.get(field))
+        current = _as_int(after.get(field))
+        if previous is not None and current is not None and previous != current:
+            changes.update({f'previous_{suffix}': previous, f'new_{suffix}': current})
+    if changes:
+        return record_renewal_event(
+            server_id=server_id, sub_id=after.get('subId') or before.get('subId'),
+            client_uuid=client_uuid, event_type='terms_correction', source='api_mutation',
+            verified=True, **changes,
+        )
+    return None
 
 
 def record_inferred_reset(*, server_id, sub_id, operation_id=None, client_uuid=None,

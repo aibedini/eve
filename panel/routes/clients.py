@@ -732,6 +732,8 @@ def edit_client(server_id, inbound_id, email):
     edit_caps, edit_caps_reason = panel_capabilities.capabilities_for(server, session_obj)
     edit_is_v3 = (edit_caps.client_api_family
                   == panel_capabilities.CLIENT_API_FIRST_CLASS)
+    editing_terms = user.is_superadmin and (
+        new_total_gb is not None or new_expiry_time is not None)
 
     try:
         # The dashboard cache already carries the panel's raw client object. For
@@ -762,7 +764,7 @@ def edit_client(server_id, inbound_id, email):
                 target_client = None
 
         if not target_client:
-            read_options = {'force_fresh': True} if getattr(g, 'client_mutation_job', False) else {}
+            read_options = {'force_fresh': True} if editing_terms or getattr(g, 'client_mutation_job', False) else {}
             inbounds, fetch_err, detected_type = fetch_inbounds(session_obj, server.host, server.panel_type, **read_options)
             if fetch_err:
                 return jsonify({"success": False, "error": "Failed to fetch inbounds"}), 400
@@ -796,6 +798,20 @@ def edit_client(server_id, inbound_id, email):
                     if c.get('email') == new_email:
                         return jsonify({"success": False, "error": f"Client with email '{new_email}' already exists on this server."}), 400
 
+        # The dashboard cache can predate an edit. Use a fresh client record for
+        # the before-values and preserve current terms the operator did not edit.
+        before_terms = dict(target_client)
+        authoritative_terms = None
+        if edit_is_v3 and _v3_sanitize_email(email) == email:
+            read_ok, before_terms = xui_adapter.read_authoritative_client_settings(
+                server, session_obj, email)
+            if not read_ok:
+                return jsonify(success=False, error='Could not read current client settings'), 502
+            authoritative_terms = before_terms
+            for field in ('totalGB', 'expiryTime'):
+                if field in before_terms:
+                    target_client[field] = before_terms[field]
+
         # Extract ID before modification to ensure we target the correct client
         client_id = target_client.get('id', target_client.get('password', email))
 
@@ -808,17 +824,21 @@ def edit_client(server_id, inbound_id, email):
             target_client['comment'] = new_comment
 
         # Only superadmin can edit volume and expiry
+        edited_terms = {}
         if user.is_superadmin:
             if new_total_gb is not None:
                 try:
-                    target_client['totalGB'] = int(float(new_total_gb) * 1024 * 1024 * 1024)
-                except (ValueError, TypeError):
+                    edited_terms['totalGB'] = int(float(new_total_gb) * 1024 ** 3)
+                except (ValueError, TypeError, OverflowError):
                     pass
             if new_expiry_time is not None:
                 try:
-                    target_client['expiryTime'] = int(new_expiry_time)
-                except (ValueError, TypeError):
+                    edited_terms['expiryTime'] = int(new_expiry_time)
+                except (ValueError, TypeError, OverflowError):
                     pass
+        target_client.update(edited_terms)
+        changed_terms = {field for field, value in edited_terms.items()
+                         if before_terms.get(field) != value}
 
         # v3: use first-class client endpoint (legacy updateClient is 404 on v3).
         # The response is parsed, not discarded: obj.nodePending means the panel
@@ -826,7 +846,8 @@ def edit_client(server_id, inbound_id, email):
         # operator should see instead of a bare "saved".
         if edit_is_v3:
             _edit_mutation = xui_adapter.v3_update_client_result(
-                server, session_obj, email, target_client)
+                server, session_obj, email, target_client,
+                preserved_client=authoritative_terms)
             ok_v3 = _edit_mutation.ok
             verr = _edit_mutation.error
             if not ok_v3:
@@ -920,37 +941,45 @@ def edit_client(server_id, inbound_id, email):
                 own.client_email = new_email
                 if (not (own.client_uuid or '').strip()) and str(client_id):
                     own.client_uuid = str(client_id)
+            if changed_terms:
+                from panel.services.usage_intelligence.events import record_terms_correction
+
+                if edit_is_v3:
+                    _, after_terms = xui_adapter.read_authoritative_client_settings(
+                        server, session_obj, new_email)
+                else:
+                    fresh, read_error, _ = fetch_inbounds(
+                        session_obj, server.host, server.panel_type, force_fresh=True)
+                    after_terms, _ = find_client(fresh, inbound_id, new_email) if not read_error else (None, None)
+                if after_terms:
+                    record_terms_correction(
+                        server_id=server_id, client_uuid=target_client.get('id'),
+                        before=before_terms, after=after_terms, fields=changed_terms,
+                    )
+                else:
+                    app.logger.warning('Could not confirm subscription correction on server %s', server_id)
             db.session.commit()
 
             # Write-through cache: reflect the edit instantly (no panel re-fetch).
             cache_sync = False
             try:
-                _tg = None
-                _ex = None
-                if user.is_superadmin:
-                    if new_total_gb is not None:
-                        _tg = int(float(new_total_gb) * 1024 * 1024 * 1024)
-                    if new_expiry_time is not None:
-                        _ex = int(new_expiry_time)
                 cache_sync = patch_cached_client(
                     server_id, email, client_uuid=str(client_id) if client_id else None,
                     new_email=(new_email if new_email != email else None),
                     comment=(new_comment if new_comment is not None else None),
-                    total_gb_bytes=_tg, expiry_ts=_ex)
+                    total_gb_bytes=edited_terms.get('totalGB'), expiry_ts=edited_terms.get('expiryTime'))
             except Exception:
                 app.logger.warning(
                     "Edit cache sync failed (server_id=%s, email=%s)",
                     server_id, email, exc_info=True,
                 )
 
-            # A superadmin edit can raise the cap or push the expiry out with no
-            # accounting and no read-back. When it does, an existing depletion
-            # reminder is now false, so the lifecycle generation advances here too.
-            # Opening the edit modal without changing these fields must NOT count.
-            if user.is_superadmin and (new_total_gb is not None or new_expiry_time is not None):
+            # A terms edit can change whether a depletion reminder is current.
+            # Skip untargeted or unchanged terms to preserve the generation.
+            if changed_terms:
                 _note_restoration(
                     server, email,
-                    'extension' if new_expiry_time is not None else 'volume_reset',
+                    'extension' if 'expiryTime' in changed_terms else 'volume_reset',
                 )
 
             return jsonify({"success": True, "cache_sync": bool(cache_sync)})

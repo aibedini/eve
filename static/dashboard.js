@@ -8396,6 +8396,7 @@ Connection links
         const totalGbInput = document.getElementById('edit-client-total-gb');
         if (totalGbInput) {
             totalGbInput.value = (totalGB / (1024 * 1024 * 1024)).toFixed(2);
+            totalGbInput.dataset.initialValue = totalGbInput.value;
         }
         
         const expiryInput = document.getElementById('edit-client-expiry');
@@ -8421,6 +8422,7 @@ Connection links
             }
 
             updateEditClientStartAfterFirstUseUI();
+            expiryInput.dataset.initialValue = expiryInput.value;
         }
 
         // Look up comment from local cache
@@ -8580,14 +8582,15 @@ Connection links
         }
 
         const totalGbInput = document.getElementById('edit-client-total-gb');
-        if (totalGbInput) {
+        if (totalGbInput && totalGbInput.value !== totalGbInput.dataset.initialValue) {
             payload.totalGB = parseFloat(totalGbInput.value) || 0;
         }
         
         const expiryInput = document.getElementById('edit-client-expiry');
         const firstUseToggle = document.getElementById('edit-client-start-after-first-use');
         const rawExpiry = Number(document.getElementById('edit-client-raw-expiry-ms')?.value || 0);
-        if (expiryInput) {
+        if (expiryInput && (expiryInput.value !== expiryInput.dataset.initialValue ||
+                Boolean(firstUseToggle?.checked) !== (rawExpiry < 0))) {
             if (firstUseToggle && firstUseToggle.checked) {
                 const now = Date.now();
                 const msPerDay = 86400000;

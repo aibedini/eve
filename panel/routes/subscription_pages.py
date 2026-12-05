@@ -17,7 +17,7 @@ from panel.core import subscription_cache
 from panel.core.digits import to_persian_digits
 from panel.extensions import db, limiter
 from panel.models import (
-    Admin, Announcement, BackupConfig, ClientOwnership, FAQ, OnlineChatScript,
+    Admin, Announcement, BackupConfig, ClientOwnership, CYCLE_BOUNDARY_EVENT_TYPES, FAQ, OnlineChatScript,
     RenewalEvent, Server, ServiceObservedState, SubAppConfig, SystemConfig,
     UsageCounterState, UsageDaily,
 )
@@ -273,23 +273,18 @@ def _subscription_rollup_history(server_id: int, sub_id: str, period: str,
                     else datetime.strptime(history[-1]['period_key'], '%Y-%m-%d').date())
         end_cursor = _history_cursor_encode(period, boundary)
 
-    renew_query = RenewalEvent.query.filter_by(server_id=server_id, sub_id=sub_id)
-    if history:
-        if period == 'month':
-            newest_date = datetime.strptime(history[0]['period_key'], '%Y-%m').date().replace(day=1)
-            oldest_date = datetime.strptime(history[-1]['period_key'], '%Y-%m').date().replace(day=1)
-            upper_date = (newest_date.replace(day=28) + timedelta(days=4)).replace(day=1)
-        else:
-            newest_date = datetime.strptime(history[0]['period_key'], '%Y-%m-%d').date()
-            oldest_date = datetime.strptime(history[-1]['period_key'], '%Y-%m-%d').date()
-            upper_date = newest_date + timedelta(days=1)
-        lower = datetime.combine(oldest_date, datetime.min.time()) - _USAGE_TEHRAN_OFFSET
-        upper = datetime.combine(upper_date, datetime.min.time()) - _USAGE_TEHRAN_OFFSET
-        renew_query = renew_query.filter(
-            RenewalEvent.renewed_at >= lower,
-            RenewalEvent.renewed_at < upper,
-        )
-    renewals = renew_query.order_by(RenewalEvent.renewed_at.desc()).limit(30).all()
+    events = (RenewalEvent.query.filter_by(server_id=server_id, sub_id=sub_id, verified=True)
+              .order_by(RenewalEvent.renewed_at.desc(), RenewalEvent.id.desc()))
+    # Use the usage cursor as the exclusive upper bound on older pages.
+    # The first page also shows new events before the next usage sample arrives.
+    if cursor_date is not None:
+        upper = datetime.combine(cursor_date, datetime.min.time()) - _USAGE_TEHRAN_OFFSET
+        events = events.filter(RenewalEvent.renewed_at < upper)
+    if history and has_more:
+        lower = datetime.combine(boundary, datetime.min.time()) - _USAGE_TEHRAN_OFFSET
+        events = events.filter(RenewalEvent.renewed_at >= lower)
+    renewals = events.filter(RenewalEvent.event_type.in_(CYCLE_BOUNDARY_EVENT_TYPES)).limit(30).all()
+    corrections = events.filter_by(event_type='terms_correction').limit(30).all()
     renewal_rows, seen = [], set()
     for row in renewals:
         key = (row.renewed_at.replace(second=0, microsecond=0), row.volume_bytes, row.days,
@@ -306,6 +301,13 @@ def _subscription_rollup_history(server_id: int, sub_id: str, period: str,
     state = UsageCounterState.query.filter_by(server_id=server_id, sub_id=sub_id).first()
     return jsonify({
         'success': True, 'period': period, 'history': history, 'renewals': renewal_rows,
+        'corrections': [{
+            'changed_at': row.renewed_at.isoformat() + 'Z',
+            'previous_volume_limit_bytes': row.previous_volume_limit_bytes,
+            'new_volume_limit_bytes': row.new_volume_limit_bytes,
+            'previous_expiry_ms': row.previous_expiry_ms,
+            'new_expiry_ms': row.new_expiry_ms,
+        } for row in corrections],
         'snapshot_count': len(rows),
         'page_info': {
             'has_more': has_more,

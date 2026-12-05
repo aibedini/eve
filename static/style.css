@@ -7629,6 +7629,56 @@ select,
 .sub-inbound-card--disabled .sub-inbound-state { color: var(--danger); }
 .sub-inbound-card--unknown .sub-inbound-state { color: var(--warning); }
 .subscription-page .sub-renew-body-inner { padding: 0 20px 20px; border-top: 1px solid var(--border-color); }
+.subscription-page .sub-history-events {
+    list-style: none;
+    margin: 0 0 16px;
+    padding: 0;
+}
+.subscription-page .sub-history-events li {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 10px;
+    padding-block: 8px;
+}
+.subscription-page .sub-history-events li + li {
+    border-block-start: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
+}
+.subscription-page .sub-history-event-icon {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--primary) 12%, transparent);
+    color: var(--primary);
+}
+.subscription-page .sub-history-event-icon--renewal {
+    background: color-mix(in srgb, var(--success) 12%, transparent);
+    color: var(--sub-success-ink, var(--success));
+}
+.subscription-page .sub-history-event-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    column-gap: 8px;
+}
+.subscription-page .sub-history-events strong {
+    display: block;
+    color: var(--text-primary);
+    font-size: .8rem;
+    font-weight: 600;
+}
+.subscription-page .sub-history-events span,
+.subscription-page .sub-history-events time {
+    display: block;
+    color: var(--text-secondary);
+    font-size: .7rem;
+    line-height: 1.55;
+}
+.subscription-page .sub-history-events time { text-align: end; }
+.subscription-page .sub-history-renewal-note { font-size: .65rem; font-weight: 600; margin-top: 2px; }
 .subscription-page .sub-app-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
