@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from cryptography.fernet import Fernet
 from sqlalchemy import create_engine, inspect
 
 _DB = tempfile.TemporaryDirectory()
@@ -21,6 +22,7 @@ os.environ.update(FLASK_ENV='development', DISABLE_BACKGROUND_THREADS='1', EVE_S
 from app import app, db  # noqa: E402
 from panel.models import (Admin, ClientOperation, ClientOwnership, CustomerAccount, OwnershipClaim, RenewalEvent, Server,
                           ServiceLifecycleState, ServiceOwnership, TelegramIdentity, Transaction)  # noqa: E402
+from panel.models.core import BankCard, Package  # noqa: E402
 from panel.models.machine import MachineAPIKey, MachineEvent, MachineProposal, MachineServiceIndex  # noqa: E402
 from panel.core.redis_client import GLOBAL_SERVER_DATA  # noqa: E402
 from panel.models.support import SupportChat  # noqa: E402
@@ -58,7 +60,7 @@ class MachineIntegrationTests(unittest.TestCase):
         self.addCleanup(self.env.stop)
         self.client = app.test_client()
         with app.app_context():
-            for model in (MachineEvent, MachineProposal, MachineAPIKey, MachineServiceIndex, ClientOwnership, SupportChat, OwnershipClaim,
+            for model in (BankCard, Package, MachineEvent, MachineProposal, MachineAPIKey, MachineServiceIndex, ClientOwnership, SupportChat, OwnershipClaim,
                           TelegramIdentity, ServiceLifecycleState, RenewalEvent, ClientOperation,
                           Transaction, ServiceOwnership, CustomerAccount, Server, Admin):
                 model.query.delete()
@@ -79,7 +81,8 @@ class MachineIntegrationTests(unittest.TestCase):
                 db.session.add(RenewalEvent(server_id=panel.id, sub_id='never-export-subscription-id',
                                             client_uuid=self.identity, verified=verified, days=31,
                                             volume_bytes=10 * 1024 ** 3))
-            standard_scopes = [scope for scope in security.SCOPES if scope != 'context.customer.read_name']
+            optional_scopes = {'context.customer.read_name', 'context.catalog.read', 'context.cards.read'}
+            standard_scopes = [scope for scope in security.SCOPES if scope not in optional_scopes]
             _, self.token = security.issue_key('integration', standard_scopes, 15, admin.id)
             _, self.with_name = security.issue_key('name reader', ['context.customer.read', 'context.customer.read_name'], 15, admin.id)
             _, self.name_only = security.issue_key('name only', ['context.customer.read_name'], 15, admin.id)
@@ -123,10 +126,76 @@ class MachineIntegrationTests(unittest.TestCase):
             '/services', '/services/<service_key>', '/services:lookup', '/services/<service_key>/renewals',
             '/customers/<int:customer_id>/payments', '/customers/<int:customer_id>/support-requests',
             '/ownership-claims', '/knowledge/faqs', '/sms/notifications/<service_key>', '/customers', '/proposals',
+            '/catalog/packages', '/catalog/bank-cards',
         }
         routes = {rule.rule.removeprefix('/machine/v1'): rule.methods - {'HEAD'}
                   for rule in app.url_map.iter_rules() if rule.endpoint.startswith('machine.')}
         self.assertEqual(routes, {path: {'POST'} if path == '/proposals' else {'GET'} for path in paths})
+
+    def test_catalog_packages_filters_orders_and_projects_customer_prices(self):
+        with app.app_context():
+            _, token = security.issue_key('package catalog', ['context.catalog.read'], 15, self.admin_id)
+            base = dict(name='Renewal', days=30, volume=10, price=100_000, reseller_price=70_000,
+                        enabled=True, is_trial=False, show_on_renew=True, scope='global', display_order=1)
+            overrides = (
+                {'id': 1, 'display_order': 2, 'volume': 5},
+                {'id': 2, 'volume': 20},
+                {'id': 3, 'name': 'Ten GB'},
+                {'id': 4},
+                {'id': 5, 'enabled': False},
+                {'id': 6, 'is_trial': True},
+                {'id': 7, 'show_on_renew': False},
+                {'id': 8, 'scope': 'assigned'},
+                {'id': 9, 'scope': 'personal'},
+            )
+            db.session.add_all(Package(**(base | overrides_for_package)) for overrides_for_package in overrides)
+            db.session.commit()
+
+        self.assertEqual(self.api('/catalog/packages').status_code, 403)
+        self.assertEqual(self.api('/catalog/bank-cards', token).status_code, 403)
+        response = self.api('/catalog/packages', token)
+        self.assertEqual(response.status_code, 200)
+        item = dict(name='Renewal', days=30, volume_gb=10, price=100_000, display_order=1,
+                    enabled=True, show_on_renew=True)
+        self.assertEqual(response.json['items'], [
+            dict(item, id=3, name='Ten GB'),
+            dict(item, id=4),
+            dict(item, id=2, volume_gb=20),
+            dict(item, id=1, display_order=2, volume_gb=5),
+        ])
+
+    @patch.dict(os.environ, {'SERVER_PASSWORD_KEY': Fernet.generate_key().decode('ascii')})
+    def test_catalog_bank_cards_returns_only_valid_central_active_cards(self):
+        with app.app_context():
+            _, token = security.issue_key('card catalog', ['context.cards.read'], 15, self.admin_id)
+            base = dict(label='Renewal destination', bank_name='Test Bank', card_number='0123-4567 8901-2345',
+                        owner_name='Private owner', iban='Private IBAN', account_number='Private account',
+                        notes='Private notes', is_active=True)
+            overrides = (
+                {'id': 1},
+                {'id': 2, 'card_number': '0123 4567 8901 2345 678'},
+                {'id': 3, 'is_active': False},
+                {'id': 4, 'reseller_id': self.admin_id},
+                {'id': 5, 'card_number': '123456789012345'},
+                {'id': 6, 'card_number': '12345678901234567890'},
+                {'id': 7, 'card_number': '01234567x89012345'},
+                {'id': 8, 'card_number': None},
+            )
+            db.session.add_all(BankCard(**(base | overrides_for_card)) for overrides_for_card in overrides)
+            db.session.commit()
+
+        self.assertEqual(self.api('/catalog/bank-cards').status_code, 403)
+        self.assertEqual(self.api('/catalog/packages', token).status_code, 403)
+        with self.assertLogs('eve.machine.audit', level='INFO') as logs:
+            response = self.api('/catalog/bank-cards', token)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        item = dict(label='Renewal destination', bank_name='Test Bank', is_active=True)
+        self.assertCountEqual(response.json['items'], [
+            dict(item, id=1, card_number='0123456789012345'),
+            dict(item, id=2, card_number='0123456789012345678'),
+        ])
+        self.assertNotIn('0123456789012345', '\n'.join(logs.output))
 
     def test_masked_contract_pages_and_proposal_only(self):
         pepper = security.configured_secret('EVE_MACHINE_PHONE_PEPPER')
