@@ -1,3 +1,23 @@
+# Eve - Xui Manager v2.24.0
+
+## [2.24.0] - 2026-12-06
+
+GOD AI can now read Eve's renewal packages and central bank cards through two read-only machine API endpoints: `GET /machine/v1/catalog/packages` and `GET /machine/v1/catalog/bank-cards`. The packages list holds enabled, non-trial, renewal-visible global packages and the super admin's personal packages; reseller-assigned packages are excluded. The bank-card list holds active central cards with label, bank and card number, never the IBAN, account number or owner.
+
+Both endpoints need opt-in scopes (`context.catalog.read`, `context.cards.read`). Existing machine keys keep their current access until an admin grants the scopes:
+
+```sql
+UPDATE machine_api_keys
+SET scopes = (scopes::jsonb
+  || CASE WHEN scopes::jsonb ? 'context.catalog.read' THEN '[]'::jsonb ELSE '["context.catalog.read"]'::jsonb END
+  || CASE WHEN scopes::jsonb ? 'context.cards.read' THEN '[]'::jsonb ELSE '["context.cards.read"]'::jsonb END)::json
+WHERE id = '<machine key id>';
+```
+
+No schema migration or new dependency is required. Updating restarts the panel and may briefly interrupt access.
+
+Validation: the machine integration tests for both endpoints passed on 2.23.31 (17 passed). The 2.24.0 package filter change adds a test case for the super admin's personal packages and was checked live against the production catalog after deployment.
+
 # Eve - Xui Manager v2.23.0
 
 ## [2.23.0] - 2026-11-11

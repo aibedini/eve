@@ -1,5 +1,15 @@
 ﻿# Changelog - Eve
 
+## [2.24.0] - 2026-12-06
+
+### Added
+
+- Machine API catalog endpoints for GOD AI (opt-in scopes `context.catalog.read` and `context.cards.read`): `GET /machine/v1/catalog/packages` and `GET /machine/v1/catalog/bank-cards`.
+
+### Changed
+
+- The package catalog includes a super admin's personal packages together with global packages; reseller-assigned packages stay excluded.
+
 ## [2.23.31] - 2026-12-06
 
 ### Added

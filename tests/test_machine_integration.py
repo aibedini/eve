@@ -147,6 +147,7 @@ class MachineIntegrationTests(unittest.TestCase):
                 {'id': 7, 'show_on_renew': False},
                 {'id': 8, 'scope': 'assigned'},
                 {'id': 9, 'scope': 'personal'},
+                {'id': 10, 'scope': 'personal', 'created_by': self.admin_id},
             )
             db.session.add_all(Package(**(base | overrides_for_package)) for overrides_for_package in overrides)
             db.session.commit()
@@ -160,6 +161,7 @@ class MachineIntegrationTests(unittest.TestCase):
         self.assertEqual(response.json['items'], [
             dict(item, id=3, name='Ten GB'),
             dict(item, id=4),
+            dict(item, id=10),
             dict(item, id=2, volume_gb=20),
             dict(item, id=1, display_order=2, volume_gb=5),
         ])

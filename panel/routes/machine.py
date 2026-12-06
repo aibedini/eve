@@ -14,7 +14,7 @@ from werkzeug.exceptions import HTTPException
 from panel.extensions import db
 from panel.models import CustomerAccount, ServiceOwnership
 from panel.models.machine import MachinePhoneLookup, MachineProposal
-from panel.models.core import BankCard, Package, RenewalEvent
+from panel.models.core import Admin, BankCard, Package, RenewalEvent
 from panel.services import machine_context as context
 from panel.services.machine_inventory import contact_pepper_tag, email_lookup_hash, service_inventory
 from panel.services.machine_security import (
@@ -127,7 +127,15 @@ def catalog_packages():
         Package.enabled.is_(True),
         Package.is_trial.is_(False),
         Package.show_on_renew.is_(True),
-        Package.scope == 'global',
+        # The operator's own catalog: global packages plus the personal
+        # packages of a super admin (reseller-assigned packages stay out).
+        or_(
+            Package.scope == 'global',
+            and_(
+                Package.scope == 'personal',
+                Package.created_by.in_(db.session.query(Admin.id).filter(Admin.is_superadmin.is_(True))),
+            ),
+        ),
     ).order_by(Package.display_order, Package.volume, Package.id).all()
     return envelope(items=[{
         'id': package.id,
