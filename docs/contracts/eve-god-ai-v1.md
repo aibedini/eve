@@ -52,7 +52,27 @@ Set the upstream port to the installed EVE port and set `EVE_MACHINE_INTERNAL_HO
 
 For batches, configure `GUNICORN_CMD_ARGS=--limit-request-line=0` on the EVE web process to let the proxy enforce the request-line limit. A full batch of phone hashes exceeds Gunicorn's default 4094-byte limit. The example proxy bounds request lines at 320 KiB on the dedicated internal listener, including fully URL-encoded service lookups. Keep the Gunicorn upstream reachable only by the proxy and keep the existing request-line limits on public listeners. If other infrastructure imposes a shorter limit, split requests by their encoded size.
 
+## Grant catalog access to an existing key
+
+On PostgreSQL, replace `REPLACE_WITH_GOD_AI_KEY_ID` with the key ID, the part between `eve_mk_` and the period in the GOD AI bearer key. The statement appends only missing scopes and preserves the existing list order.
+
+```sql
+UPDATE machine_api_keys
+SET scopes = (
+    scopes::jsonb
+    || CASE WHEN scopes::jsonb ? 'context.catalog.read'
+            THEN '[]'::jsonb ELSE '["context.catalog.read"]'::jsonb END
+    || CASE WHEN scopes::jsonb ? 'context.cards.read'
+            THEN '[]'::jsonb ELSE '["context.cards.read"]'::jsonb END
+)::json
+WHERE id = 'REPLACE_WITH_GOD_AI_KEY_ID'
+  AND NOT (scopes::jsonb ?& ARRAY['context.catalog.read', 'context.cards.read']);
+```
+
 ## Wire details
+
+- `GET /machine/v1/catalog/packages` requires `context.catalog.read`. It lists enabled, non-trial global packages visible on renewal. The `price` is the customer price in toman.
+- `GET /machine/v1/catalog/bank-cards` requires `context.cards.read`. It lists active central cards with valid 16–19 digit card numbers.
 
 - Add `context.customer.read_name` alongside `context.customer.read` to receive the actual `display_name` from customer detail, list and phone lookup. Existing keys continue to receive masked names. Phone, Telegram and card projections are unaffected by this scope.
 - Pass multiple values by repeating `phone_hash` or `client_email` in the query string, up to 100 values per request. Each request consumes one rate-limit slot. With one input, response shapes stay the same. A single service lookup returns `404` for no match and `409` for multiple active matches.

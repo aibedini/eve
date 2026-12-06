@@ -14,7 +14,7 @@ from werkzeug.exceptions import HTTPException
 from panel.extensions import db
 from panel.models import CustomerAccount, ServiceOwnership
 from panel.models.machine import MachinePhoneLookup, MachineProposal
-from panel.models.core import RenewalEvent
+from panel.models.core import BankCard, Package, RenewalEvent
 from panel.services import machine_context as context
 from panel.services.machine_inventory import contact_pepper_tag, email_lookup_hash, service_inventory
 from panel.services.machine_security import (
@@ -118,6 +118,47 @@ def parse_time(value):
 def health():
     from app import APP_VERSION
     return envelope(status='ok', version=APP_VERSION)
+
+
+@bp.get('/catalog/packages', provide_automatic_options=False)
+@scope('context.catalog.read')
+def catalog_packages():
+    packages = Package.query.filter(
+        Package.enabled.is_(True),
+        Package.is_trial.is_(False),
+        Package.show_on_renew.is_(True),
+        Package.scope == 'global',
+    ).order_by(Package.display_order, Package.volume, Package.id).all()
+    return envelope(items=[{
+        'id': package.id,
+        'name': package.name,
+        'days': package.days,
+        'volume_gb': package.volume,
+        'price': package.price,
+        'display_order': package.display_order or 0,
+        'enabled': package.enabled,
+        'show_on_renew': package.show_on_renew,
+    } for package in packages])
+
+
+@bp.get('/catalog/bank-cards', provide_automatic_options=False)
+@scope('context.cards.read')
+def catalog_bank_cards():
+    cards = db.session.query(
+        BankCard.id, BankCard.label, BankCard.bank_name, BankCard.card_number, BankCard.is_active,
+    ).filter(BankCard.reseller_id.is_(None), BankCard.is_active.is_(True)).all()
+    items = []
+    for card in cards:
+        digits = re.sub(r'[\s-]+', '', card.card_number or '')
+        if re.fullmatch(r'[0-9]{16,19}', digits):
+            items.append({
+                'id': card.id,
+                'label': card.label,
+                'bank_name': card.bank_name or '',
+                'card_number': digits,
+                'is_active': card.is_active,
+            })
+    return envelope(items=items)
 
 
 @bp.get('/customers/<int:customer_id>', provide_automatic_options=False)

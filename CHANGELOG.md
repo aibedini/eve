@@ -1,5 +1,11 @@
 ﻿# Changelog - Eve
 
+## [2.23.31] - 2026-12-06
+
+### Added
+
+- Optional machine API scopes for GOD AI to read global renewal packages and active central bank cards.
+
 ## [2.23.0] - 2026-11-11
 
 ### Added
