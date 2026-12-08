@@ -23,6 +23,16 @@
         jobQueued: ['Queued', 'در صف'], jobRunning: ['Running', 'در حال اجرا'],
         jobFinished: ['Finished', 'پایان‌یافته'], jobUncertain: ['Outcome unknown', 'نتیجه نامشخص'],
         jobCancelled: ['Cancelled', 'لغو شد'], cancelJob: ['Cancel request', 'لغو درخواست'],
+        cancelRenewal: ['Cancel renewal', 'لغو تمدید'],
+        undoRenewal: ['Undo renewal', 'برگشت تمدید'],
+        cancelQueuedNote: ['Cancel before the server starts the renewal.', 'تا پیش از شروع اجرای تمدید روی سرور می‌توانید آن را لغو کنید.'],
+        cancelSubmittingNote: ['Waiting for the server to register the request.', 'در انتظار ثبت درخواست روی سرور.'],
+        undoVerifyingNote: ['The server is processing this renewal. Undo becomes available once the result is verified.', 'سرور در حال پردازش تمدید است. پس از تأیید نتیجه، امکان برگشت بررسی می‌شود.'],
+        undoUnavailableNote: ['EVE cannot verify a safe rollback for this renewal.', 'ایو نمی‌تواند برگشت امن این تمدید را تأیید کند.'],
+        undoResetNote: ['This renewal reset the traffic counters. The previous usage cannot be restored automatically.', 'این تمدید شمارندهٔ مصرف را صفر کرد. مصرف قبلی خودکار قابل بازیابی نیست.'],
+        jobCancelledBody: ['The renewal was stopped before the server applied any changes.', 'تمدید قبل از اعمال تغییر روی سرور لغو شد.'],
+        jobRevokedBody: ['The previous account settings were restored and verified.', 'تنظیمات قبلی اکانت بازیابی و تأیید شد.'],
+        jobRevokingBody: ['The reversal has not been verified. Use Undo renewal to check again.', 'برگشت هنوز تأیید نشده است. برای بررسی دوباره، «برگشت تمدید» را بزنید.'],
         jobRevoked: ['Reversed', 'برگشت‌خورده'], jobRevoking: ['Reversal needs verification', 'برگشت نیاز به تأیید دارد'],
         revokeJob: ['Reverse operation', 'برگشت عملیات'],
         confirmDelete: ['Delete the account created by this purchase?', 'اکانتی که با این خرید ساخته شد حذف شود؟'],
@@ -259,7 +269,10 @@
     function view(operation, now) {
         const state = operation.final_state;
         let key = 'unknown', tone = 'warning', phase = 2;
-        if (operation.confirmed) { key = 'confirmed'; tone = 'success'; phase = 3; }
+        if (operation.state === 'cancelled') { key = 'jobCancelled'; tone = 'neutral'; phase = 1; }
+        else if (operation.state === 'revoked') { key = 'jobRevoked'; tone = 'success'; phase = 0; }
+        else if (operation.state === 'revoking') { key = 'jobRevoking'; phase = 0; }
+        else if (operation.confirmed) { key = 'confirmed'; tone = 'success'; phase = 3; }
         else if (state === 'CONFIG_APPLIED_ACTIVATION_PENDING') key = 'pending';
         else if (state === 'PARTIALLY_APPLIED') { key = 'partial'; phase = 1; }
         else if (state === 'AUTH_DEGRADED') { key = 'auth'; phase = 1; }
@@ -294,6 +307,19 @@
         svg.appendChild(path); el.appendChild(svg);
     }
 
+    function renewalChange(operation) {
+        if (['cancelled', 'revoked', 'failed'].includes(operation.state) || operation.localFailure) return null;
+        if (operation.state === 'submitting' && operation.jobState !== 'running') {
+            const queued = operation.jobState === 'queued';
+            return {action:'cancel', enabled:queued, note:queued ? 'cancelQueuedNote' : 'cancelSubmittingNote'};
+        }
+        if (operation.revocable) return {action:'undo', enabled:true};
+        const note = operation.undo_block === 'traffic_reset' ? 'undoResetNote'
+            : operation.confirmed || ['completed', 'needs_reconciliation'].includes(operation.state)
+                ? 'undoUnavailableNote' : 'undoVerifyingNote';
+        return {action:'undo', enabled:false, note};
+    }
+
     function render() {
         const operation = operations.get(selected);
         if (!operation) return;
@@ -316,6 +342,7 @@
         const stepStates = [0,1,2].map(index => index < vm.phase ? 'complete' : index > vm.phase ? 'pending'
             : vm.tone === 'primary' ? 'active' : vm.tone === 'danger' ? 'failed' : 'warning');
         renderStepList('renew-operation-steps',stepTitles,stepStates);
+        toggle('renew-operation-notification', operation.state !== 'cancelled');
         renderNotification(operation);
         renderCheckFeedback();
         const canCopy = operation.confirmed && Boolean(String(operation.copy_text || '').trim());
@@ -326,7 +353,8 @@
         sendButton.disabled = !canCopy || typeof window.sendRenewToUser !== 'function';
         copyButton.title = canCopy ? '' : t(operation.confirmed ? 'actionsMissing' : 'actionsPending');
         sendButton.title = !canCopy ? copyButton.title : sendButton.disabled ? t('sendFromDashboard') : '';
-        const complete = operation.confirmed || operation.state === 'failed';
+        const terminal = ['failed', 'cancelled', 'revoked'].includes(operation.state);
+        const complete = operation.confirmed || terminal;
         const actions = byId('renew-operation-actions');
         const phase = complete ? 'complete' : 'pending';
         if (actions.dataset.phase !== phase) {
@@ -338,9 +366,22 @@
             if (focused && actions.contains(focused)) focused.focus({preventScroll:true});
         }
         text('renew-operation-copy', canCopy ? operation.copy_text : '');
-        text('renew-operation-done', t(operation.confirmed || operation.state === 'failed' ? 'done' : 'background'));
-        text('renew-operation-background-note', t(operation.confirmed || operation.state === 'failed' ? 'historyNote' : 'backgroundNote'));
-        byId('renew-operation-recheck').disabled = busy.has(selected) || submitting.has(selected) && operation.state === 'submitting';
+        text('renew-operation-done', t(complete ? 'done' : 'background'));
+        text('renew-operation-background-note', t(complete ? 'historyNote' : 'backgroundNote'));
+        byId('renew-operation-recheck').disabled = ['cancelled', 'revoked', 'revoking'].includes(operation.state)
+            || busy.has(selected) || submitting.has(selected) && operation.state === 'submitting';
+        const change = renewalChange(operation);
+        const changeButton = byId('renew-operation-change-button');
+        toggle('renew-operation-change', Boolean(change));
+        if (change) {
+            const cancel = change.action === 'cancel';
+            changeButton.classList.toggle('btn-outline', cancel);
+            changeButton.classList.toggle('btn-danger', !cancel);
+            changeButton.disabled = !change.enabled || busy.has(selected);
+            text(changeButton.id, t(cancel ? 'cancelRenewal' : 'undoRenewal'));
+            text('renew-operation-change-note', change.note ? t(change.note) : '');
+            toggle('renew-operation-change-note', Boolean(change.note));
+        }
         toggle('renew-operation-repair', Boolean(operation.repairable));
         byId('renew-operation-repair').disabled = busy.has(selected);
         text('renew-operation-recheck', t(busy.has(selected) ? 'checking' : 'recheck'));
@@ -355,6 +396,7 @@
         const queued = new Map([...activeJobs, ...watchedJobs]);
         const current = [], history = [];
         for (const op of operations.values()) {
+            if (op.state === 'cancelled') continue;
             if (queued.get(op.operation_id)?.state === 'queued') continue;
             (op.pending || queued.has(op.operation_id) ? current : history).push(op);
             queued.delete(op.operation_id);
@@ -448,6 +490,8 @@
     }
 
     async function cancelQueuedJob(id, button) {
+        if (busy.has(id)) return;
+        busy.add(id);
         button.disabled = true;
         try {
             await request('/api/client-jobs/' + encodeURIComponent(id) + '/cancel', {method:'POST'});
@@ -457,35 +501,67 @@
             await refresh(true);
             window.showToast?.(t('jobCancelled'));
         } catch (error) {
+            if (error.status === 409) {
+                for (const jobs of [activeJobs, watchedJobs]) {
+                    if (jobs.get(id)?.state === 'queued') jobs.get(id).state = 'running';
+                }
+                const op = operations.get(id);
+                if (op?.state === 'submitting') op.jobState = 'running';
+            }
             await refresh(true);
-            window.showToast?.(error.status === 409 ? t('jobAlreadyStarted') : explainError(error), 'error');
+            reportChangeError(id, error.status === 409 ? t('jobAlreadyStarted') : explainError(error));
         } finally {
+            busy.delete(id);
             button.disabled = false;
+            if (selected === id) render();
         }
     }
 
     async function revokeJob(operation, button) {
+        const id = operation.operation_id || operation.job_id;
+        if (busy.has(id)) return;
         const prompt = t(operation.action === 'add' ? 'confirmDelete' : 'confirmRenewReversal');
         if (!window.confirm(prompt + '\n' + t('reversalPayment'))) return;
-        const id = operation.operation_id || operation.job_id;
+        busy.add(id);
         button.disabled = true;
         try {
             await request('/api/client-operations/' + encodeURIComponent(id) + '/revoke', {method:'POST'});
+            if (operation.operation_id) {
+                merge({operation_id:id,state:'revoked',final_state:null,confirmed:false,pending:false,
+                    revocable:false,repairable:false,copy_text:null,tpl_vars:null});
+                checkFeedback.delete(id);
+                if (selected === id) {
+                    render();
+                    if (visible(root)) byId('renew-operation-done').focus();
+                }
+            }
             window.showToast?.(t('jobRevoked'));
         } catch (error) {
-            window.showToast?.(error.message, 'error');
+            reportChangeError(id, error.message);
         } finally {
+            busy.delete(id);
             await refresh(true);
+            schedule(0);
             button.disabled = false;
+            if (selected === id) render();
         }
     }
 
-    function cancelLocalOperation(id) {
-        operations.delete(id);
-        if (selected === id) {
-            selected = null;
-            if (visible(root)) show(activity);
+    function reportChangeError(id, message) {
+        if (selected === id && visible(root)) {
+            checkFeedback.set(id, {message,tone:'warning'});
+            render();
         }
+        window.showToast?.(message, 'error');
+    }
+
+    function cancelLocalOperation(id) {
+        if (selected === id && operations.has(id)) {
+            merge({operation_id:id,state:'cancelled',confirmed:false,pending:false,localFailure:true});
+            checkFeedback.delete(id);
+            render();
+            if (visible(root)) byId('renew-operation-done').focus();
+        } else operations.delete(id);
         renderHistory();
     }
 
@@ -547,6 +623,7 @@
     function merge(operation) {
         if (!operation || !operation.operation_id) return;
         const previous = operations.get(operation.operation_id) || {};
+        if (['revoked', 'cancelled'].includes(previous.state) && operation.state !== previous.state) return;
         const next = Object.assign({}, previous, {networkError:null,localFailure:false}, operation);
         // Notification-only updates must not discard verified text for this same renewal.
         if (next.confirmed && previous.confirmed && !next.copy_text && previous.copy_text) {
@@ -751,6 +828,16 @@
         case 'refresh': await refresh(true); break;
         case 'recheck': await recheck(); break;
         case 'repair': await recheck(true); break;
+        case 'change': {
+            const op = operations.get(selected);
+            const change = op && renewalChange(op);
+            if (change?.enabled) {
+                const button = byId('renew-operation-change-button');
+                if (change.action === 'cancel') await cancelQueuedJob(selected, button);
+                else await revokeJob(op, button);
+            }
+            break;
+        }
         case 'retry': await retrySms(); break;
         case 'copy':
             try { await navigator.clipboard.writeText(operations.get(selected)?.copy_text || ''); if (typeof showToast === 'function') showToast(t('copied')); }

@@ -1,5 +1,11 @@
 ﻿# Changelog - Eve
 
+## [2.24.2] - 2026-12-08
+
+### Fixed
+
+- Show cancellation and reversal in the renewal dialog, with the reason when the account cannot yet be reversed.
+
 ## [2.24.1] - 2026-12-08
 
 ### Added

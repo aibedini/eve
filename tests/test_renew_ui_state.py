@@ -450,6 +450,7 @@ class RenewProgressActionsTests(unittest.TestCase):
             const nodes = new Map();
             function element(id) {
                 return {id, children:[], dataset:{}, textContent:'', hidden:false,
+                    classList:{toggle(){}},
                     replaceChildren(){this.children=[];},
                     append(...items){for(const item of items){this.children=this.children.filter(x=>x!==item);this.children.push(item);}},
                     appendChild(item){this.append(item);return item;},
@@ -479,10 +480,39 @@ class RenewProgressActionsTests(unittest.TestCase):
             const buttons=()=>['copy-button','send','recheck','done'].map(key=>({
                 id:key,hidden:byId('renew-operation-'+key).hidden,
                 disabled:Boolean(byId('renew-operation-'+key).disabled)}));
-        """ + template.function('merge') + '\n' + template.function('render') + '\n' + template.function('accept')
+        """ + '\n'.join(template.function(name) for name in ('merge', 'renewalChange', 'render', 'accept'))
 
     def evaluate(self, expression):
         return _run_node(self.code, '(()=>{' + expression + '})()')
+
+    def test_change_action_is_visible_in_the_renewal_modal(self):
+        result = self.evaluate("""
+            const button = byId('renew-operation-change-button');
+            const show = fields => {
+                merge({...base,revocable:false,jobState:null,confirmed:false,undo_block:null,...fields});
+                render();
+                return [button.textContent, button.disabled, byId('renew-operation-change').hidden,
+                    byId('renew-operation-change-note').textContent];
+            };
+            const stages = [
+                show({state:'submitting',jobState:'queued'}),
+                show({state:'panel_applied'}),
+                show({state:'completed',confirmed:true,revocable:true}),
+                show({state:'completed',confirmed:true,undo_block:'traffic_reset'}),
+                show({state:'revoked'}),
+            ];
+            merge({...base,state:'completed',confirmed:true,revocable:true});
+            render();
+            return {stages, stillRevoked:byId('renew-operation-change').hidden};
+        """)
+        self.assertEqual(result['stages'][:4], [
+            ['cancelRenewal', False, False, 'cancelQueuedNote'],
+            ['undoRenewal', True, False, 'undoVerifyingNote'],
+            ['undoRenewal', False, False, ''],
+            ['undoRenewal', True, False, 'undoResetNote'],
+        ])
+        self.assertTrue(result['stages'][4][2])
+        self.assertTrue(result['stillRevoked'])
 
     def test_pending_actions_are_visible_before_and_during_the_server_update(self):
         for state in ('submitting', 'prepared', 'panel_applied'):

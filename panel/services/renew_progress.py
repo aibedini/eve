@@ -115,6 +115,7 @@ def snapshot(operation, sms_log=None, *, detail=True):
                      and not operation.idempotency_key.startswith('telegram-renew:')
                      and not context.get('reset_traffic')
                      and (context.get('before_evidence') or {}).get('status') == 'ok',
+        'undo_block': 'traffic_reset' if context.get('reset_traffic') else None,
         'final_state': final_state,
         'business_finalized': result.get('business_finalized') is True,
         'confirmed': confirmed,

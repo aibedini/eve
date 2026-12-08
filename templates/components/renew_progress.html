@@ -11,7 +11,7 @@
                 <div><h3 id="renew-operation-title"></h3><p id="renew-operation-description"></p></div>
             </div>
             <ol class="renew-progress-steps" id="renew-operation-steps" aria-label="{{ 'مراحل تمدید' if panel_lang == 'fa' else 'Renewal progress' }}"></ol>
-            <div class="renew-progress-notification" role="status" aria-live="polite" aria-atomic="true">
+            <div class="renew-progress-notification" id="renew-operation-notification" role="status" aria-live="polite" aria-atomic="true">
                 <div><strong data-renew-label="notification">Client notification</strong><span id="renew-operation-sms" class="badge"></span></div>
                 <ol class="renew-progress-steps renew-notification-steps" id="renew-operation-sms-steps" aria-label="{{ 'مراحل ارسال پیامک' if panel_lang == 'fa' else 'SMS delivery progress' }}"></ol>
                 <p id="renew-operation-sms-description" class="field-note"></p>
@@ -27,6 +27,11 @@
         </div>
         <footer class="renew-progress-footer">
             <p class="field-note" id="renew-operation-background-note" data-renew-label="backgroundNote">You can close this window. Progress continues in recent operations.</p>
+            <div class="renew-progress-change hidden" id="renew-operation-change">
+                <button type="button" class="btn btn-outline" id="renew-operation-change-button"
+                        data-renew-action="change" aria-describedby="renew-operation-change-note">Cancel renewal</button>
+                <small class="field-note" id="renew-operation-change-note" aria-live="polite"></small>
+            </div>
             <div class="renew-progress-actions" id="renew-operation-actions">
                 <button type="button" class="btn btn-secondary" id="renew-operation-copy-button" data-renew-action="copy" data-renew-label="copy" disabled>Copy info</button>
                 <button type="button" class="btn btn-secondary" id="renew-operation-send" data-renew-action="send" data-renew-label="send" disabled>Send to client</button>
