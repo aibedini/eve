@@ -1,5 +1,11 @@
 ﻿# Changelog - Eve
 
+## [2.24.1] - 2026-12-08
+
+### Added
+
+- Cancel pending purchases and renewals or reverse verified account operations from the dashboard and Telegram. Refund wallet debits to the original wallet and leave bank transfers for manual review.
+
 ## [2.24.0] - 2026-12-06
 
 ### Added

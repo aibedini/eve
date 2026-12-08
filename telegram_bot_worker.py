@@ -100,6 +100,9 @@ from panel.services.billing import (  # noqa: E402
     catalog_offer, customer_package_price, customer_package_visible, pricing_quote,
 )
 from panel.services.wallet import apply_balance_delta  # noqa: E402
+from panel.services.order_cancellation import (  # noqa: E402
+    cancel_pending_order, order_refund_amount, revoke_completed_order, serialize_order_execution,
+)
 
 
 running = True
@@ -2305,12 +2308,10 @@ def _handle_renewal_receipt(api: TelegramBotApi, bot: TelegramBotInstance,
 
 def _send_renewal_request_state(api: TelegramBotApi, chat_id: int, language: str,
                                 request_row: TelegramServiceRequest, *, duplicate: bool):
-    if not duplicate:
-        api.send_message(chat_id, _cc(language)['renew_pending'])
-        return
     api.send_message(
         chat_id,
-        _cc(language)['renew_duplicate'].format(request_id=request_row.id),
+        (_cc(language)['renew_duplicate'].format(request_id=request_row.id)
+         if duplicate else _cc(language)['renew_pending']),
         reply_markup={"inline_keyboard": [[{
             "text": _cc(language)['renew_cancel_button'],
             "callback_data": f"renew-request:{request_row.id}:cancel",
@@ -2319,7 +2320,8 @@ def _send_renewal_request_state(api: TelegramBotApi, chat_id: int, language: str
     # A duplicate means the customer has returned to an unresolved request. Send
     # the existing review card again so an admin can actually finish it instead
     # of leaving the customer trapped behind a generic warning.
-    _notify_service_request_admins(api, request_row)
+    if duplicate:
+        _notify_service_request_admins(api, request_row)
 
 
 def _notify_service_request_admins(api: TelegramBotApi, request_row: TelegramServiceRequest,
@@ -2821,6 +2823,16 @@ def _send_purchase_order(api: TelegramBotApi, chat_id: int, language: str,
         'text': _cc(language)['purchase_order_refresh'],
         'callback_data': f'purchase-order:{request_row.id}',
     }]]
+    if request_row.status in ('pending', 'approved'):
+        keyboard.append([{
+            'text': _cc(language)['order_cancel'],
+            'callback_data': f'purchase-cancel:{request_row.id}',
+        }])
+    elif request_row.status == 'completed':
+        keyboard.append([{
+            'text': _cc(language)['order_revoke'],
+            'callback_data': f'purchase-revoke:{request_row.id}',
+        }])
     if request_row.status == 'completed' and account_name:
         ownership = next((row for row in ServiceOwnership.query.filter_by(
             customer_id=request_row.customer_id,
@@ -2832,7 +2844,7 @@ def _send_purchase_order(api: TelegramBotApi, chat_id: int, language: str,
                 'text': _cc(language)['menu_services'],
                 'callback_data': f'service:{ownership.id}',
             }])
-    if request_row.status in ('completed', 'rejected', 'cancelled'):
+    if request_row.status in ('completed', 'rejected', 'cancelled', 'revoked'):
         keyboard.append([{
             'text': _cc(language)['purchase_order_buy_again'],
             'callback_data': 'purchase-start',
@@ -2917,6 +2929,7 @@ def _send_support_ticket(api: TelegramBotApi, chat_id: int, user_id: int,
             continue
 
 
+@serialize_order_execution('renewal')
 def _execute_renewal_request(request_row: TelegramServiceRequest, reviewer: Admin):
     if not request_row.package_id or not request_row.package:
         return False, 'The renewal request has no package.'
@@ -2991,6 +3004,10 @@ def _handle_admin_service_callback(api: TelegramBotApi, callback: dict, data: st
     if request_row.status != 'pending':
         api.answer_callback(callback_id, 'Already reviewed')
         return True
+    if parts[2] == 'reject' and request_row.request_type == 'renewal':
+        if not cancel_pending_order(request_row, 'renewal', status='rejected', admin_id=reviewer.id):
+            api.answer_callback(callback_id, 'Already reviewed')
+            return True
     if parts[2] == 'complete' and request_row.request_type == 'renewal':
         renewed, result = _execute_renewal_request(request_row, reviewer)
         if not renewed:
@@ -3004,27 +3021,8 @@ def _handle_admin_service_callback(api: TelegramBotApi, callback: dict, data: st
     request_row.status = 'completed' if parts[2] == 'complete' else 'rejected'
     request_row.reviewed_by_admin_id = reviewer.id
     request_row.reviewed_at = datetime.utcnow()
-    refunded_amount = 0
-    if (request_row.status == 'rejected' and request_row.request_type == 'renewal'
-            and str(getattr(request_row, 'payment_method', '') or 'card') == 'wallet'):
-        wallet_customer = db.session.get(CustomerAccount, request_row.customer_id)
-        refunded_amount = int(request_row.amount or 0)
-        if wallet_customer and refunded_amount > 0:
-            applied, _reason = apply_balance_delta(
-                'customer', wallet_customer.id, refunded_amount, entry_type='refund',
-                reference_type='renewal', reference_id=request_row.id,
-                idempotency_key=f'renewal:{request_row.id}:refund',
-                transaction_row=CustomerTransaction(
-                    customer_id=wallet_customer.id,
-                    type='refund',
-                    amount=refunded_amount,
-                    request_ref=f'renewal:{request_row.id}',
-                ),
-            )
-            if not applied:
-                refunded_amount = 0
-        else:
-            refunded_amount = 0
+    refunded_amount = (order_refund_amount(request_row, 'renewal')
+                       if request_row.status == 'rejected' and request_row.request_type == 'renewal' else 0)
     _log_audit(f"telegram_service.{parts[2]}", request_row, actor=reviewer)
     db.session.flush()
     api.answer_callback(callback_id, 'Saved')
@@ -3062,6 +3060,11 @@ def _handle_admin_service_callback(api: TelegramBotApi, callback: dict, data: st
                     delivered = True
             if not delivered:
                 api.send_message(identity.telegram_chat_id, _cc(language)['request_completed'])
+                if request_row.request_type == 'renewal':
+                    api.send_message(identity.telegram_chat_id, _cc(language)['order_revoke'], reply_markup={
+                        'inline_keyboard': [[{'text': _cc(language)['order_revoke'],
+                                              'callback_data': f'renew-request:{request_row.id}:revoke'}]],
+                    })
         elif refunded_amount:
             text = _cc(language)['request_rejected_refund'].format(
                 amount=f"{refunded_amount:,}",
@@ -3165,9 +3168,17 @@ def _handle_admin_support_callback(api: TelegramBotApi, bot: TelegramBotInstance
     return True
 
 
-def _handle_renewal_request_callback(api: TelegramBotApi, callback: dict, data: str) -> bool:
+def _confirm_order_reversal(api, callback_id, chat_id, language, confirmation):
+    api.answer_callback(callback_id)
+    api.send_message(chat_id, _cc(language)['order_revoke_prompt'], reply_markup={'inline_keyboard': [[{
+        'text': _cc(language)['order_confirm_revoke'],
+        'callback_data': confirmation,
+    }]]})
+
+
+def _handle_renewal_request_callback(api: TelegramBotApi, callback: dict, data: str, *, bot_id=None) -> bool:
     parts = data.split(':')
-    if len(parts) != 3 or parts[0] != 'renew-request' or parts[2] != 'cancel':
+    if len(parts) != 3 or parts[0] != 'renew-request' or parts[2] not in ('cancel', 'revoke', 'confirm'):
         return False
     callback_id = str(callback.get('id') or '')
     sender = callback.get('from') or {}
@@ -3179,8 +3190,10 @@ def _handle_renewal_request_callback(api: TelegramBotApi, callback: dict, data: 
         request_row = None
     identity = TelegramIdentity.query.filter_by(telegram_user_id=user_id).first()
     allowed = bool(
-        request_row and identity and identity.customer_id == request_row.customer_id
+        request_row and request_row.request_type == 'renewal'
+        and identity and identity.customer_id == request_row.customer_id
         and request_row.telegram_user_id == user_id
+        and (bot_id is None or request_row.bot_instance_id == bot_id)
     )
     if not allowed:
         if callback_id:
@@ -3190,16 +3203,21 @@ def _handle_renewal_request_callback(api: TelegramBotApi, callback: dict, data: 
     language = str(getattr(customer, 'preferred_language', '') or 'fa')
     if language not in COPY:
         language = 'fa'
-    if request_row.status != 'pending':
+    if parts[2] == 'revoke':
+        _confirm_order_reversal(api, callback_id, chat_id, language, f'renew-request:{request_row.id}:confirm')
+        return True
+    if parts[2] == 'confirm':
+        success, _ = revoke_completed_order(request_row, 'renewal')
+        api.answer_callback(callback_id)
+        api.send_message(chat_id, _cc(language)['order_revoked' if success else 'order_revoke_unavailable'])
+        return True
+    if not cancel_pending_order(request_row, 'renewal'):
         api.answer_callback(callback_id, 'Already reviewed')
         return True
-    request_row.status = 'cancelled'
-    request_row.reviewed_at = datetime.utcnow()
-    db.session.flush()
     api.answer_callback(callback_id, 'Cancelled')
     api.send_message(
         chat_id,
-        _cc(language)['renew_cancelled'].format(request_id=request_row.id),
+        _cc(language)['order_cancelled'],
     )
     return True
 
@@ -3723,6 +3741,7 @@ def _purchase_account_comment(request_row: TelegramPurchaseRequest, free: bool,
     return ' | '.join(parts)[:200]
 
 
+@serialize_order_execution('purchase')
 def _execute_purchase_request(request_row: TelegramPurchaseRequest, reviewer: Admin,
                               free: bool = False,
                               verification_method: str = 'telegram_purchase'):
@@ -3940,40 +3959,10 @@ def _handle_admin_purchase_callback(api: TelegramBotApi, callback: dict, data: s
         return True
     refunded_amount = 0
     if parts[2] == 'reject':
-        reject_now = datetime.utcnow()
-        # Guarded transition: only one concurrent rejection wins, so the wallet
-        # refund for this request can never be posted twice.
-        claimed = db.session.execute(
-            update(TelegramPurchaseRequest)
-            .where(
-                TelegramPurchaseRequest.id == request_row.id,
-                TelegramPurchaseRequest.status == 'pending',
-            )
-            .values(status='rejected', reviewed_by_admin_id=reviewer.id, reviewed_at=reject_now)
-        )
-        if claimed.rowcount != 1:
-            db.session.rollback()
+        if not cancel_pending_order(request_row, 'purchase', status='rejected', admin_id=reviewer.id):
             api.answer_callback(callback_id, 'Already reviewed')
             return True
-        if str(getattr(request_row, 'payment_method', '') or 'card') == 'wallet':
-            wallet_customer = db.session.get(CustomerAccount, request_row.customer_id)
-            refunded_amount = int(request_row.amount or 0)
-            if wallet_customer and refunded_amount > 0:
-                applied, _reason = apply_balance_delta(
-                    'customer', wallet_customer.id, refunded_amount, entry_type='refund',
-                    reference_type='purchase', reference_id=request_row.id,
-                    idempotency_key=f'purchase:{request_row.id}:refund',
-                    transaction_row=CustomerTransaction(
-                        customer_id=wallet_customer.id,
-                        type='refund',
-                        amount=refunded_amount,
-                        request_ref=f'purchase:{request_row.id}',
-                    ),
-                )
-                if not applied:
-                    refunded_amount = 0
-            else:
-                refunded_amount = 0
+        refunded_amount = order_refund_amount(request_row, 'purchase')
         _log_audit('telegram_purchase.reject', request_row, actor=reviewer)
         db.session.flush()
         api.answer_callback(callback_id, 'Rejected')
@@ -3982,10 +3971,14 @@ def _handle_admin_purchase_callback(api: TelegramBotApi, callback: dict, data: s
             api.answer_callback(callback_id, 'Already completed')
             return True
         if request_row.status == 'pending':
-            request_row.status = 'approved'
-            request_row.reviewed_by_admin_id = reviewer.id
-            request_row.reviewed_at = datetime.utcnow()
-            db.session.flush()
+            claimed = TelegramPurchaseRequest.query.filter_by(id=request_row.id, status='pending').update(
+                dict(status='approved', reviewed_by_admin_id=reviewer.id, reviewed_at=datetime.utcnow()),
+                synchronize_session=False,
+            )
+            db.session.commit()
+            if not claimed:
+                api.answer_callback(callback_id, 'Already reviewed')
+                return True
         provisioned, provision_result = _execute_purchase_request(request_row, reviewer)
         if provisioned:
             request_row.status = 'completed'
@@ -4183,7 +4176,7 @@ def _handle_callback(api: TelegramBotApi, bot: TelegramBotInstance, callback: di
         _handle_admin_service_callback(api, callback, data)
         return
     if data.startswith('renew-request:'):
-        _handle_renewal_request_callback(api, callback, data)
+        _handle_renewal_request_callback(api, callback, data, bot_id=bot.id)
         return
     if data.startswith('admin-purchase:'):
         _handle_admin_purchase_callback(api, callback, data)
@@ -4219,7 +4212,8 @@ def _handle_callback(api: TelegramBotApi, bot: TelegramBotInstance, callback: di
         else:
             _deliver_or_request_membership(api, bot, request_row, chat_id, language, user_id)
         return
-    if bot.require_membership_on_start and _missing_required_channels(api, bot, user_id):
+    order_action = data.startswith(('purchase-cancel:', 'purchase-revoke:', 'purchase-confirm:'))
+    if not order_action and bot.require_membership_on_start and _missing_required_channels(api, bot, user_id):
         api.answer_callback(callback_id)
         _send_membership_prompt(api, bot, chat_id, language, 'membership-start-check')
         return
@@ -4327,14 +4321,28 @@ def _handle_callback(api: TelegramBotApi, bot: TelegramBotInstance, callback: di
         api.answer_callback(callback_id)
         _create_wallet_purchase_request(api, bot, chat_id, user_id, language, state)
         return
-    if data.startswith('purchase-order:'):
+    if data.startswith(('purchase-cancel:', 'purchase-order:', 'purchase-revoke:', 'purchase-confirm:')):
         try:
             request_id = int(data.partition(':')[2])
         except (TypeError, ValueError):
             api.answer_callback(callback_id)
             return
         request_row = _customer_purchase_order(bot.id, user_id, request_id)
-        api.answer_callback(callback_id)
+        if data.startswith('purchase-revoke:') and request_row:
+            _confirm_order_reversal(api, callback_id, chat_id, language, f'purchase-confirm:{request_id}')
+            return
+        if data.startswith('purchase-confirm:') and request_row:
+            success, _ = revoke_completed_order(request_row, 'purchase')
+            api.answer_callback(callback_id)
+            api.send_message(chat_id, _cc(language)['order_revoked' if success else 'order_revoke_unavailable'])
+            if not success:
+                return
+        elif data.startswith('purchase-cancel:') and request_row:
+            cancelled = cancel_pending_order(request_row, 'purchase')
+            api.answer_callback(callback_id)
+            api.send_message(chat_id, _cc(language)['order_cancelled' if cancelled else 'order_revoke_unavailable'])
+        else:
+            api.answer_callback(callback_id)
         if request_row:
             _send_purchase_order(api, chat_id, language, request_row)
         else:

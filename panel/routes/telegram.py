@@ -23,7 +23,7 @@ from panel.adapters.xui import _safe_response_json
 from panel.extensions import db, limiter
 from panel.security import client_ip
 from panel.models import (
-    Admin, BankCard, CustomerAccount, CustomerTransaction, Package, Server,
+    Admin, BankCard, CustomerAccount, Package, Server,
     ServiceOwnership, TelegramAnnouncement, TelegramBotInstance,
     TelegramBotRuntime, TelegramBotStartEvent, TelegramBotTestUser,
     TelegramEgressProfile, TelegramIdentity, TelegramPromo, TelegramPromoUse,
@@ -41,6 +41,7 @@ from panel.services.backup import (
     _telegram_backup_route_proxies,
 )
 from panel.services.subscription import generate_client_link
+from panel.services.order_cancellation import cancel_pending_order, revoke_completed_order
 from telegram_diagnostics import (
     classify_telegram_connection_error, redact_connection_error,
 )
@@ -361,7 +362,17 @@ def _telegram_operation_notify(row, *, result=None, reply=None):
         else:
             key = 'request_completed' if row.status == 'completed' else 'request_rejected'
             text_value = language_copy[key]
-        _telegram_bot_api_client(bot).send_message(identity.telegram_chat_id, text_value)
+        if row.status in ('cancelled', 'revoked'):
+            text_value = language_copy[f'order_{row.status}']
+        keyboard = None
+        if isinstance(row, TelegramServiceRequest) and row.request_type == 'renewal' and row.status == 'completed':
+            keyboard = {'inline_keyboard': [[{'text': language_copy['order_revoke'],
+                                              'callback_data': f'renew-request:{row.id}:revoke'}]]}
+        api = _telegram_bot_api_client(bot)
+        if keyboard:
+            api.send_message(identity.telegram_chat_id, text_value, reply_markup=keyboard)
+        else:
+            api.send_message(identity.telegram_chat_id, text_value)
         return True
     except Exception as exc:
         logger.warning('Telegram operation notification failed for %s #%s: %s',
@@ -579,50 +590,28 @@ def update_telegram_wallet_topup_card(topup_id):
     return _telegram_update_request_card(row, 'topup', topup_id)
 
 
-def _refund_wallet_request(row, kind):
-    """Refund a wallet-paid request back to the customer wallet; returns the amount."""
-    if str(getattr(row, 'payment_method', '') or 'card') != 'wallet':
-        return 0
-    from panel.services.wallet import apply_balance_delta  # deferred: avoids import cycle
-    customer = db.session.get(CustomerAccount, row.customer_id)
-    amount = int(getattr(row, 'amount', 0) or 0)
-    if not customer or amount <= 0:
-        return 0
-    # SQL-level credit + idempotency-keyed ledger entry: a repeated refund (or a
-    # concurrent one) can never double-credit this request.
-    applied, _reason = apply_balance_delta(
-        'customer', customer.id, amount, entry_type='refund',
-        reference_type=str(kind)[:32], reference_id=getattr(row, 'id', None),
-        idempotency_key=f'{kind}:{getattr(row, "id", 0)}:refund',
-        transaction_row=CustomerTransaction(
-            customer_id=customer.id,
-            type='refund',
-            amount=amount,
-            request_ref=f'{kind}:{row.id}',
-        ),
-    )
-    return amount if applied else 0
-
-
 @bp.route('/api/telegram-operations/purchases/<int:request_id>/<action>', methods=['POST'])
 @limiter.limit('20 per minute')
 @login_required
 def review_telegram_purchase_operation(request_id, action):
     from app import _log_audit, _telegram_operations_admin  # deferred: app-level helper, avoids circular import
-    if action not in ('approve', 'retry', 'reject'):
+    if action not in ('approve', 'retry', 'reject', 'cancel', 'revoke'):
         return jsonify({'success': False, 'error': 'Invalid action'}), 404
     row, error = _telegram_purchase_for_admin(request_id)
     if error:
         return error
     admin = _telegram_operations_admin()
-    if action == 'reject':
-        if row.status != 'pending':
-            return jsonify({'success': False, 'error': 'Only pending purchases can be rejected'}), 409
-        row.status = 'rejected'
-        row.reviewed_by_admin_id = admin.id
-        row.reviewed_at = datetime.utcnow()
-        _refund_wallet_request(row, 'purchase')
-        _log_audit('telegram_purchase.reject', row, actor=admin)
+    if action == 'revoke':
+        success, detail = revoke_completed_order(row, 'purchase', admin)
+        if not success:
+            return jsonify(success=False, error=detail), 409
+        _telegram_operation_notify(row)
+        return jsonify(success=True, item=_serialize_telegram_purchase(row))
+    if action in ('cancel', 'reject'):
+        status = 'cancelled' if action == 'cancel' else 'rejected'
+        if not cancel_pending_order(row, 'purchase', status=status, admin_id=admin.id):
+            return jsonify(success=False, error='This purchase is no longer pending.'), 409
+        _log_audit(f'telegram_purchase.{action}', row, actor=admin)
         db.session.commit()
         _telegram_operation_notify(row)
         return jsonify({'success': True, 'item': _serialize_telegram_purchase(row)})
@@ -631,10 +620,13 @@ def review_telegram_purchase_operation(request_id, action):
     if action == 'retry' and row.status != 'approved':
         return jsonify({'success': False, 'error': 'Retry is only available after payment approval'}), 409
     if row.status == 'pending':
-        row.status = 'approved'
-        row.reviewed_by_admin_id = admin.id
-        row.reviewed_at = datetime.utcnow()
-        db.session.flush()
+        claimed = TelegramPurchaseRequest.query.filter_by(id=row.id, status='pending').update(
+            dict(status='approved', reviewed_by_admin_id=admin.id, reviewed_at=datetime.utcnow()),
+            synchronize_session=False,
+        )
+        db.session.commit()
+        if not claimed:
+            return jsonify(success=False, error='This purchase is no longer pending.'), 409
     from telegram_bot_worker import _execute_purchase_request
     provisioned, result = _execute_purchase_request(row, admin)
     if not provisioned:
@@ -765,14 +757,30 @@ def telegram_support_message_attachment(request_id, message_id):
 @login_required
 def review_telegram_service_operation(request_id, action):
     from app import _log_audit, _telegram_operations_admin  # deferred: app-level helper, avoids circular import
-    if action not in ('complete', 'reject'):
+    if action not in ('complete', 'reject', 'cancel', 'revoke'):
         return jsonify({'success': False, 'error': 'Invalid action'}), 404
     row, error = _telegram_service_for_admin(request_id)
     if error:
         return error
+    admin = _telegram_operations_admin()
+    if action == 'revoke' and row.request_type == 'renewal':
+        success, detail = revoke_completed_order(row, 'renewal', admin)
+        if not success:
+            return jsonify(success=False, error=detail), 409
+        _telegram_operation_notify(row)
+        return jsonify(success=True, item=_serialize_telegram_service(row))
+    if action in ('cancel', 'reject') and row.request_type == 'renewal':
+        status = 'cancelled' if action == 'cancel' else 'rejected'
+        if not cancel_pending_order(row, 'renewal', status=status, admin_id=admin.id):
+            return jsonify(success=False, error='This renewal is no longer pending.'), 409
+        _log_audit(f'telegram_service.{action}', row, actor=admin)
+        db.session.commit()
+        _telegram_operation_notify(row)
+        return jsonify(success=True, item=_serialize_telegram_service(row))
+    if action in ('cancel', 'revoke'):
+        return jsonify(success=False, error='Invalid action'), 404
     if row.status != 'pending':
         return jsonify({'success': False, 'error': 'This request has already been reviewed'}), 409
-    admin = _telegram_operations_admin()
     if action == 'complete' and row.request_type == 'renewal':
         from telegram_bot_worker import _execute_renewal_request
         renewed, result = _execute_renewal_request(row, admin)
@@ -782,8 +790,6 @@ def review_telegram_service_operation(request_id, action):
     row.status = 'completed' if action == 'complete' else 'rejected'
     row.reviewed_by_admin_id = admin.id
     row.reviewed_at = datetime.utcnow()
-    if action == 'reject' and row.request_type == 'renewal':
-        _refund_wallet_request(row, 'renewal')
     _log_audit(f'telegram_service.{action}', row, actor=admin)
     db.session.commit()
     _telegram_operation_notify(row)

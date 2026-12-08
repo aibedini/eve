@@ -272,7 +272,7 @@
         <label>
             <span class="tg-field-label">Status</span>
             <select class="tg-select" id="tg-status">
-                <option value="all">All statuses</option><option value="pending">Pending</option><option value="waiting_admin">Support · unassigned</option><option value="in_progress">Support · in progress</option><option value="waiting_customer">Support · waiting for customer</option><option value="sla_overdue">Support · SLA overdue</option><option value="sla_escalated">Support · escalated</option><option value="urgent">Support · urgent</option><option value="approved">Approved</option><option value="completed">Completed</option><option value="rejected">Rejected</option>
+                <option value="all">All statuses</option><option value="pending">Pending</option><option value="waiting_admin">Support · unassigned</option><option value="in_progress">Support · in progress</option><option value="waiting_customer">Support · waiting for customer</option><option value="sla_overdue">Support · SLA overdue</option><option value="sla_escalated">Support · escalated</option><option value="urgent">Support · urgent</option><option value="approved">Approved</option><option value="completed">Completed</option><option value="rejected">Rejected</option><option value="cancelled">Cancelled</option><option value="revoked">Reversed</option>
             </select>
         </label>
         <label class="tg-search-field">
@@ -322,7 +322,7 @@
     const append = (parent, ...children) => { children.filter(Boolean).forEach(child => parent.appendChild(child)); return parent; };
     const value = (input, fallback = '—') => input === undefined || input === null || input === '' ? fallback : String(input);
     const kindLabel = kind => ({ purchase: 'Purchase', renewal: 'Renewal', support: 'Support' }[kind] || value(kind, 'Request'));
-    const statusLabel = status => ({ pending: 'Pending review', approved: 'Approved', completed: 'Completed', rejected: 'Rejected' }[status] || value(status));
+    const statusLabel = status => ({ pending: 'Pending review', approved: 'Approved', completed: 'Completed', rejected: 'Rejected', cancelled: 'Cancelled', revoked: 'Reversed' }[status] || value(status));
     const supportState = item => item.support_state || (item.status === 'completed' ? 'closed' : 'waiting_admin');
     const supportStateLabel = status => ({ waiting_admin: 'Unassigned', in_progress: 'In progress', waiting_customer: 'Waiting for customer', closed: 'Closed' }[status] || value(status));
     const displayStatus = item => item.kind === 'support' ? supportStateLabel(supportState(item)) : statusLabel(item.status);
@@ -544,13 +544,17 @@
         const actions = el('div', 'tg-actions');
         if (item.kind === 'purchase') {
             if (item.status === 'pending') actions.appendChild(actionButton('Approve & create', 'success', () => mutate(`/api/telegram-operations/purchases/${encodeURIComponent(item.id)}/approve`, {}, 'Payment approved and provisioning started.')));
-            if (item.provisioning_error || item.status === 'approved') actions.appendChild(actionButton('Retry provisioning', 'primary', () => mutate(`/api/telegram-operations/purchases/${encodeURIComponent(item.id)}/retry`, {}, 'Provisioning retried.')));
-            if (!['completed', 'rejected'].includes(item.status)) actions.appendChild(actionButton('Reject', 'danger', () => reject(`/api/telegram-operations/purchases/${encodeURIComponent(item.id)}/reject`)));
+            if (item.status === 'approved') actions.appendChild(actionButton('Retry provisioning', 'primary', () => mutate(`/api/telegram-operations/purchases/${encodeURIComponent(item.id)}/retry`, {}, 'Provisioning retried.')));
+            if (['pending', 'approved'].includes(item.status)) actions.appendChild(actionButton('Cancel order', 'danger', () => cancelOrder(item, 'purchases')));
+            if (item.status === 'pending') actions.appendChild(actionButton('Reject', 'danger', () => reject(`/api/telegram-operations/purchases/${encodeURIComponent(item.id)}/reject`)));
+            if (item.status === 'completed') actions.appendChild(actionButton('Reverse purchase', 'danger', () => cancelOrder(item, 'purchases')));
         } else if (item.kind === 'renewal') {
-            if (!['completed', 'rejected'].includes(item.status)) {
+            if (item.status === 'pending') {
                 actions.appendChild(actionButton('Complete renewal', 'success', () => mutate(`/api/telegram-operations/services/${encodeURIComponent(item.id)}/complete`, {}, 'Renewal completed.')));
+                actions.appendChild(actionButton('Cancel order', 'danger', () => cancelOrder(item, 'services')));
                 actions.appendChild(actionButton('Reject', 'danger', () => reject(`/api/telegram-operations/services/${encodeURIComponent(item.id)}/reject`)));
             }
+            if (item.status === 'completed') actions.appendChild(actionButton('Reverse renewal', 'danger', () => cancelOrder(item, 'services')));
         }
         if (!actions.childNodes.length) actions.appendChild(el('span', 'tg-result-count', 'No action is required for this request.'));
         sec.appendChild(actions); return sec;
@@ -735,6 +739,16 @@
         } catch (error) { toast(error.message, true); }
         finally { state.action = false; renderDetail(); }
     }
+    function cancelOrder(item, domain) {
+        const reversal = item.status === 'completed';
+        const effect = !reversal ? 'Cancel this order?'
+            : domain === 'purchases' ? 'Delete the account created by this purchase?' : 'Restore this account’s previous renewal terms?';
+        if (!window.confirm(effect + ' Wallet debits are refunded. Bank transfers are reviewed manually.')) return;
+        const action = reversal ? 'revoke' : 'cancel';
+        mutate(`/api/telegram-operations/${domain}/${encodeURIComponent(item.id)}/${action}`, {},
+            reversal ? 'Order reversed.' : 'Order cancelled.');
+    }
+
     function reject(url) {
         if (!window.confirm('Reject this request? The customer will not be provisioned.')) return;
         mutate(url, {}, 'Request rejected.');

@@ -3319,6 +3319,9 @@
                     return new Response(JSON.stringify(job.result.body), {status: 200,
                         headers: {'Content-Type': 'application/json', 'X-Eve-Status': job.result.status}});
                 }
+                if (job.state === 'cancelled') {
+                    return new Response(JSON.stringify({success: false, code: 'client_job_cancelled'}));
+                }
                 if (job.state === 'uncertain') {
                     return new Response(JSON.stringify({success: false, code: 'client_job_uncertain',
                         error: _t('The operation was interrupted. Check the account before trying again.')}));
@@ -4506,6 +4509,10 @@
                 const preview = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
                 data = { success: false, error: _t('Server error (HTTP {v1}){v2}', {v1: response.status, v2: preview ? ': ' + preview : ''}) };
             }
+            if (data.code === 'client_job_cancelled') {
+                window.EveRenewals.cancelLocalOperation(operationId);
+                return;
+            }
             if (!isCurrent() || !window.EveRenewals.isOpen(operationId)) {
                 if (data.success) applyClientMutation(data, {serverId, inboundId, email});
                 const localFailure = !data.success && !data.final_state && !data.verify;
@@ -5682,6 +5689,7 @@
                 data = { success: false, error: _t('Server error (HTTP {v1}){v2}', {v1: response.status, v2: preview ? ': ' + preview : ''}) };
             }
 
+            if (data.code === 'client_job_cancelled') return;
             if (data.success) {
                 showToast(_t('Client created successfully'));
 

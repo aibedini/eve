@@ -92,6 +92,9 @@ def snapshot(operation, sms_log=None, *, detail=True):
     if not final_state:
         final_state = {'failed': 'NOT_APPLIED', 'needs_reconciliation': 'UNKNOWN',
                        'activation_pending': 'CONFIG_APPLIED_ACTIVATION_PENDING'}.get(operation.state)
+    reversed_or_pending = operation.state in ('revoking', 'revoked')
+    if reversed_or_pending:
+        final_state = None
     confirmed = final_state == 'APPLIED_ACTIVE' and result.get('business_finalized') is True
     notification = sms_progress(operation, sms_log)
     sms = notification['status']
@@ -108,19 +111,24 @@ def snapshot(operation, sms_log=None, *, detail=True):
         'inbound_id': operation.inbound_id,
         'email': operation.client_email,
         'state': operation.state,
+        'revocable': operation.state in ('completed', 'revoking')
+                     and not operation.idempotency_key.startswith('telegram-renew:')
+                     and not context.get('reset_traffic')
+                     and (context.get('before_evidence') or {}).get('status') == 'ok',
         'final_state': final_state,
         'business_finalized': result.get('business_finalized') is True,
         'confirmed': confirmed,
         'config_applied': result.get('config_applied') is True or verify.get('config_applied') is True,
         'reason_codes': verify.get('reason_codes') or [
             item.get('code') for item in (result.get('failed_steps') or []) if isinstance(item, dict)],
-        'repairable': not confirmed and (result.get('repairable') is True
+        'repairable': not reversed_or_pending and not confirmed and (result.get('repairable') is True
                        or any(code in ('GLOBAL_DISABLED', 'MEMBERSHIP_DISABLED',
                                        'MEMBERSHIP_MISSING', 'TRAFFIC_DISABLED')
                               for code in (verify.get('reason_codes') or []))),
         'attention': attention,
-        'pending': operation.state in ('reserved', 'prepared', 'panel_applied', 'activation_pending')
-                   or sms in ('sending', 'queued'),
+        'pending': not reversed_or_pending and (
+            operation.state in ('reserved', 'prepared', 'panel_applied', 'activation_pending') or sms in ('sending', 'queued')
+        ),
         'days': context.get('days'),
         'volume_gb': context.get('volume_gb'),
         'amount': operation.amount,

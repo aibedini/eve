@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 
 import qrcode
 import requests
-from flask import Blueprint, g, jsonify, request, session
+from flask import Blueprint, abort, g, jsonify, request, session
 from sqlalchemy import func, or_
 
 from panel.adapters import xui as xui_adapter
@@ -31,7 +31,7 @@ from panel.services.billing import (
     pricing_quote_revision, renewal_pricing_owner,
 )
 from panel.services.client_mutation_queue import (
-    enqueue_dashboard_mutation, job_status, pending_jobs, recent_finished_account_jobs,
+    cancel_queued_job, enqueue_dashboard_mutation, job_status, pending_jobs, recent_finished_account_jobs,
 )
 from panel.services.client_operations import (
     begin_client_operation, complete_client_operation, fail_client_operation,
@@ -40,6 +40,7 @@ from panel.services.client_operations import (
     operation_context, operation_expected, operation_response,
     prepare_client_operation_expected,
 )
+from panel.services.client_reversal import reverse_client_operation, serialize_account_mutation
 from panel.services.client_state import verified_state_from_panel
 from panel.services import lifecycle as lifecycle_service
 from panel.services import panel_capabilities, renew_activation, renew_finalization
@@ -63,6 +64,31 @@ def client_jobs():
 @permission_required('clients.write')
 def client_job(job_id):
     return jsonify(job_status(session['admin_id'], job_id)), 200, {'Cache-Control': 'no-store'}
+
+
+@bp.post('/api/client-jobs/<job_id>/cancel')
+@login_required
+@permission_required('clients.write')
+def cancel_client_job(job_id):
+    if not cancel_queued_job(session['admin_id'], job_id):
+        return jsonify(success=False, code='client_job_already_started'), 409
+    return jsonify(success=True, state='cancelled')
+
+
+@bp.post('/api/client-operations/<operation_key>/revoke')
+@limiter.limit('20 per minute')
+@login_required
+@permission_required('clients.write')
+def revoke_account_operation(operation_key):
+    if operation_key.startswith(('telegram-renew:', 'telegram-purchase:')):
+        abort(404)
+    actor = db.session.get(Admin, session['admin_id'])
+    operation = ClientOperation.query.filter(
+        ClientOperation.idempotency_key == operation_key, ClientOperation.admin_id == actor.id,
+        ClientOperation.created_at >= actor.created_at,
+    ).first_or_404()
+    success, error = reverse_client_operation(operation, actor)
+    return jsonify(success=success, error=error), 200 if success else 409
 
 
 def _pricing_payer(actor, reseller_id):
@@ -691,6 +717,7 @@ def reset_client_traffic(server_id, inbound_id):
 @login_required
 @permission_required('clients.write')
 @enqueue_dashboard_mutation('edit')
+@serialize_account_mutation
 def edit_client(server_id, inbound_id, email):
     from app import (  # deferred: app-level helper, avoids circular import
         CLIENT_UPDATE_FALLBACKS, GLOBAL_REFRESH_LOCK, GLOBAL_SERVER_DATA, _get_panel_ui_lang,
@@ -1019,6 +1046,7 @@ def set_client_inbounds(server_id, email):
 @bp.route('/api/client/<int:server_id>/<int:inbound_id>/<email>/delete', methods=['POST'])
 @login_required
 @permission_required('clients.write')
+@serialize_account_mutation
 def delete_client(server_id, inbound_id, email):
     from app import _delete_client_core, app  # deferred: app-level helper, avoids circular import
     try:
@@ -1742,6 +1770,7 @@ def retry_renewal_sms(operation_key):
 @login_required
 @permission_required('clients.write')
 @enqueue_dashboard_mutation('renew')
+@serialize_account_mutation
 def renew_client(server_id, inbound_id, email, *, order_quote=None):
     """Renew client expiry and/or volume"""
     from app import (  # deferred: app-level helper, avoids circular import
@@ -1958,6 +1987,8 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
         or data.get('operation_id')
         or f"legacy-renew:{user.id}:{secrets.token_urlsafe(24)}"
     )
+    if order_quote is None and str(operation_key).strip().startswith(('telegram-renew:', 'telegram-purchase:')):
+        return _finish({'success': False, 'error': 'Invalid operation identifier'}, 400)
     operation_payload = dict(data)
     operation_payload.pop('operation_id', None)
     operation_id_holder['key'] = operation_key
@@ -2154,6 +2185,7 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
 
         _before_evidence = {name: target_client.get(name) for name in
                             ('expiryTime', 'totalGB', 'enable', 'up', 'down')}
+        _reversal_client_uuid = target_client.get('uuid') or target_client.get('id')
         _before_evidence.update(source_endpoint='inbounds/list',
                                 timestamp_ms=int(time.time() * 1000), status='ok')
         if user.role == 'support':
@@ -2171,6 +2203,7 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
         if _before_ok and isinstance(_before_client, dict):
             _before_evidence = {name: _before_client.get(name) for name in
                                 ('expiryTime', 'totalGB', 'enable', 'up', 'down')}
+            _reversal_client_uuid = _before_client.get('uuid') or _before_client.get('id')
             _before_evidence.update(source_endpoint='clients/get', status='ok',
                                     timestamp_ms=int(time.time() * 1000))
         try:
@@ -2389,6 +2422,7 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
             'source': _renewal_source_from_payload(data),
             'renewal_trace_id': renewal_trace_id,
             'before_evidence': _before_evidence,
+            'reversal_client_uuid': _reversal_client_uuid,
             'mutation_evidence': {'accepted': None, 'rejected': False,
                                   'operation_id': getattr(client_operation, 'idempotency_key', None),
                                   'trace_id': renewal_trace_id,
@@ -3808,6 +3842,7 @@ def rotate_client(server_id):
 @bp.route('/api/client/<int:server_id>/<int:inbound_id>/<email>/renew/verify', methods=['POST'])
 @login_required
 @permission_required('clients.read')
+@serialize_account_mutation
 def verify_renew_client(server_id, inbound_id, email):
     """Re-check a renewal: the same state machine the renew route drives.
 
@@ -3908,6 +3943,8 @@ def verify_renew_client(server_id, inbound_id, email):
         else:
             operation_denied = True
     if operation is not None:
+        if operation.state in ('revoking', 'revoked'):
+            return _finish({'success': False, 'code': 'operation_reversed'}, 409)
         _op_expected = operation_expected(operation)
         expected_expiry = _op_expected.get('expiryTime')
         expected_total = _op_expected.get('totalGB')
@@ -4436,6 +4473,7 @@ def client_qrcode():
 @login_required
 @permission_required('clients.write')
 @enqueue_dashboard_mutation('add')
+@serialize_account_mutation
 def add_client(server_id, inbound_id, *, order_quote=None):
     from app import (  # deferred: app-level helper, avoids circular import
         CLIENT_CREATED_SMS_TEMPLATE_TYPE, DEFAULT_CLIENT_CREATED_SMS_TEMPLATE,
@@ -4518,6 +4556,8 @@ def add_client(server_id, inbound_id, *, order_quote=None):
         or data.get('operation_id')
         or f"legacy-add:{user.id}:{secrets.token_urlsafe(24)}"
     )
+    if order_quote is None and str(operation_key).strip().startswith(('telegram-renew:', 'telegram-purchase:')):
+        return jsonify(success=False, error='Invalid operation identifier'), 400
     operation_payload = dict(data)
     operation_payload.pop('operation_id', None)
     if (not is_free and data.get('quote_revision') and data['quote_revision'] != pricing_quote_revision(quote)

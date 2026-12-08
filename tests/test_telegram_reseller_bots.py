@@ -321,6 +321,99 @@ class ResellerBotLifecycleTests(ResellerBotTests):
         db.session.flush()
         return request_row
 
+    def test_purchase_cancellation_refunds_only_the_original_wallet_debit(self):
+        from unittest.mock import Mock, patch
+
+        from panel.models import CustomerTransaction, TelegramBotUserState, WalletLedger
+        from panel.services.order_cancellation import cancel_pending_order
+        from panel.services.wallet import apply_balance_delta
+        from telegram_bot_worker import _handle_callback
+
+        with app.app_context():
+            bot = self._bot(suffix='cancel-wallet')
+            row = self._pending_purchase(bot)
+            row.payment_method = 'wallet'
+            customer = db.session.get(CustomerAccount, row.customer_id)
+            customer.credit = 100_000
+            db.session.add(TelegramIdentity(telegram_user_id=row.telegram_user_id, customer_id=customer.id))
+            db.session.flush()
+            applied, _ = apply_balance_delta('customer', customer.id, -80_000, entry_type='purchase',
+                                             idempotency_key=f'purchase:{row.id}:debit')
+            self.assertTrue(applied)
+            db.session.commit()
+            payload = {'id': 'cancel', 'data': f'purchase-cancel:{row.id}',
+                       'message': {'chat': {'id': row.source_chat_id}}}
+            with patch('telegram_bot_worker._is_allowed', return_value=True):
+                _handle_callback(Mock(), bot, dict(payload, **{'from': {'id': row.telegram_user_id + 1}}))
+                self.assertEqual(row.status, 'pending')
+                _handle_callback(Mock(), bot, dict(payload, **{'from': {'id': row.telegram_user_id}}))
+            self.assertTrue(cancel_pending_order(row, 'purchase'))
+            self.assertEqual(row.status, 'cancelled')
+            self.assertEqual(customer.credit, 100_000)
+            refund = WalletLedger.query.filter_by(idempotency_key=f'purchase:{row.id}:refund').one()
+            self.assertEqual(refund.amount, 80_000)
+
+            bank_order = TelegramPurchaseRequest(
+                bot_instance_id=row.bot_instance_id, telegram_user_id=row.telegram_user_id,
+                customer_id=row.customer_id, server_id=row.server_id, package_id=row.package_id,
+                amount=80_000, receipt_file_id='bank-receipt', source_chat_id=row.source_chat_id,
+                source_message_id=2, payment_method='card',
+            )
+            bank_order.status = 'approved'
+            db.session.add(bank_order)
+            db.session.commit()
+            self.assertTrue(cancel_pending_order(bank_order, 'purchase'))
+            self.assertIsNone(WalletLedger.query.filter_by(idempotency_key=f'purchase:{bank_order.id}:refund').first())
+            CustomerTransaction.query.filter_by(request_ref=f'purchase:{row.id}').delete()
+            WalletLedger.query.filter_by(reference_type='purchase', reference_id=row.id).delete()
+            WalletLedger.query.filter_by(idempotency_key=f'purchase:{row.id}:debit').delete()
+            TelegramBotUserState.query.filter_by(bot_instance_id=bot.id).delete()
+            db.session.commit()
+
+    def test_completed_purchase_revocation_deletes_the_owned_account_then_refunds(self):
+        from json import dumps
+        from unittest.mock import patch
+
+        from panel.models import ClientOperation, CustomerTransaction, WalletLedger
+        from panel.services.order_cancellation import revoke_completed_order
+        from panel.services.wallet import apply_balance_delta
+
+        with app.app_context():
+            row = self._pending_purchase(self._bot(suffix='reverse-wallet'))
+            admin = self._admin('reverse-operator', role='superadmin', is_superadmin=True)
+            row.status = 'completed'
+            row.payment_method = 'wallet'
+            customer = db.session.get(CustomerAccount, row.customer_id)
+            customer.credit = 100_000
+            ownership = ServiceOwnership(customer_id=row.customer_id, server_id=row.server_id, client_uuid='owned')
+            operation = ClientOperation(
+                idempotency_key=f'telegram-purchase:{row.id}', request_hash='unused', action='add_client',
+                admin_id=admin.id, server_id=row.server_id, inbound_id=1, client_email='new', state='completed',
+                expected_json=dumps({'expected': {'client_uuid': 'owned'}}),
+            )
+            db.session.add_all([ownership, operation])
+            applied, _ = apply_balance_delta('customer', customer.id, -80_000, entry_type='purchase',
+                                             idempotency_key=f'purchase:{row.id}:debit')
+            self.assertTrue(applied)
+            db.session.commit()
+            with patch('panel.services.client_reversal.xui.get_xui_session', return_value=(object(), None)), \
+                    patch('panel.services.client_reversal.xui.server_is_v3', return_value=True), \
+                    patch('panel.services.client_reversal._live', side_effect=[
+                        (True, {'uuid': 'owned'}, {}), (True, None, None),
+                    ]), patch('app._delete_client_core') as delete, patch('app.remove_cached_client'):
+                self.assertEqual(revoke_completed_order(row, 'purchase'), (True, None))
+                self.assertEqual(revoke_completed_order(row, 'purchase'), (True, None))
+                delete.assert_called_once()
+            db.session.refresh(ownership)
+            self.assertIsNotNone(ownership.revoked_at)
+            self.assertEqual(row.status, 'revoked')
+            self.assertEqual(customer.credit, 100_000)
+            CustomerTransaction.query.filter_by(request_ref=f'purchase:{row.id}').delete()
+            WalletLedger.query.filter_by(idempotency_key=f'purchase:{row.id}:debit').delete()
+            WalletLedger.query.filter_by(idempotency_key=f'purchase:{row.id}:refund').delete()
+            db.session.delete(operation)
+            db.session.commit()
+
     # ── runtime controls ─────────────────────────────────────────────────
 
     def test_enable_disable_restart_permissions_and_effects(self):

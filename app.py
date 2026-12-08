@@ -114,7 +114,7 @@ from sqlalchemy.exc import (
 )
 from sqlalchemy.orm import joinedload
 
-APP_VERSION = "2.24.0"
+APP_VERSION = "2.24.1"
 GITHUB_REPO = "aibedini/eve"
 APP_START_TS = time.time()
 PROCESS_ROLE = (os.environ.get('EVE_PROCESS_ROLE') or 'combined').strip().lower()
@@ -3700,12 +3700,12 @@ def _toggle_client_core(user, server, inbound_id: int, email: str, enable: bool)
         return False, str(exc), 400
 
 
-def _delete_client_core(user, server, inbound_id: int, email: str):
+def _delete_client_core(user, server, inbound_id: int, email: str, *, expected_uuid=None):
     """Core implementation for deleting a client; returns (ok, error, status_code)."""
-    if not _has_client_access(user, server.id, email, inbound_id=inbound_id):
+    if not _has_client_access(user, server.id, email, inbound_id=inbound_id, client_uuid=expected_uuid):
         return False, "Access denied", 403
 
-    target_client = _get_cached_raw_client(server.id, inbound_id, email)
+    target_client = None if expected_uuid else _get_cached_raw_client(server.id, inbound_id, email)
 
     session_obj, error = get_xui_session(server)
     if error:
@@ -3714,7 +3714,8 @@ def _delete_client_core(user, server, inbound_id: int, email: str):
     _delete_inbound_row = None
     try:
         if not target_client:
-            inbounds, fetch_err, detected_type = fetch_inbounds(session_obj, server.host, server.panel_type)
+            read_options = {'force_fresh': True} if expected_uuid else {}
+            inbounds, fetch_err, detected_type = fetch_inbounds(session_obj, server.host, server.panel_type, **read_options)
             if fetch_err:
                 return False, "Failed to fetch inbounds", 400
 
@@ -3722,6 +3723,8 @@ def _delete_client_core(user, server, inbound_id: int, email: str):
             target_client, _delete_inbound_row = find_client(inbounds, inbound_id, email)
             if not target_client:
                 return False, "Client not found", 404
+        if expected_uuid and str(target_client.get('uuid') or target_client.get('id') or target_client.get('password') or '') != expected_uuid:
+            return False, "Account identity changed", 409
 
         client_id = target_client.get('id', target_client.get('password', email))
 
