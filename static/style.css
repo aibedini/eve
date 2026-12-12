@@ -4978,6 +4978,28 @@ html[data-theme="light"] .server-icon {
 .server-network-total .server-network-metric { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; }
 .server-network-total .server-network-label { font-size: 0.65rem; }
 .server-network-total .server-network-metric strong { font-size: 0.8rem; white-space: nowrap; }
+
+.server-card .server-api-diagnostics {
+    padding: 8px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--bg-dark);
+    font-size: .8rem;
+}
+.server-card .server-api-diagnostics summary { cursor: pointer; color: var(--text-primary); }
+.server-card .server-api-diagnostics ul { margin: 0; padding: 0; list-style: none; }
+.server-card .server-client-controls { display: flex; flex-wrap: wrap; gap: 6px; margin-block-start: 8px; }
+.server-card .server-client-controls input { inline-size: 100%; min-inline-size: 0; }
+.server-card .server-api-diagnostics bdi { overflow-wrap: anywhere; }
+.server-card .server-client-directory ul { max-block-size: 18rem; overflow-y: auto; }
+.server-card .server-api-diagnostics li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-block: 5px;
+    border-block-start: 1px solid var(--border-color);
+}
 .servers-section .server-header { flex-direction: row; align-items: center; }
 .servers-section .server-meta { gap: 6px; }
 .servers-section .server-meta .badge { white-space: nowrap; }
@@ -7733,6 +7755,55 @@ html[data-theme="light"] .subscription-page .sub-platform-tabs button.active {
     background: var(--bg-card-hover);
 }
 html[data-theme="light"] .subscription-page .sub-platform-tabs button:not(.active) { color: var(--text-secondary); }
+
+.subscription-page .sub-live-progress {
+    display: block;
+    width: 100%;
+    height: 12px;
+    margin-block: 8px 24px;
+    appearance: none;
+    overflow: hidden;
+    border: 1px solid var(--border-color);
+    border-radius: 9999px;
+    background: var(--bg-dark);
+    color: var(--primary);
+}
+
+.subscription-page .sub-live-progress::-webkit-progress-bar { background: var(--bg-dark); }
+.subscription-page .sub-live-progress::-webkit-progress-value { background: var(--primary); }
+.subscription-page .sub-live-progress::-moz-progress-bar { background: var(--primary); }
+.subscription-page .sub-details-meta { margin-block-start: 12px; }
+.subscription-page .sub-format-links { margin-block: 0 20px; }
+.subscription-page .sub-details-line,
+.subscription-page .sub-cycle-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-block: 8px;
+    border-block-start: 1px solid var(--border-color);
+    color: var(--text-primary);
+    font-size: .8rem;
+}
+
+.subscription-page .sub-details-actions { display: flex; gap: 6px; }
+.subscription-page .sub-details-line .btn { min-block-size: 40px; padding: 6px 10px; }
+.subscription-page .sub-details-line .field-note { margin: 0; }
+.subscription-page .sub-details-line.hidden,
+.subscription-page .sub-format-links.hidden { display: none; }
+.subscription-page .sub-details-cycles {
+    margin-block-end: 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--bg-dark);
+    color: var(--text-primary);
+}
+
+.subscription-page .sub-details-cycles summary { cursor: pointer; padding-block: 4px; font-size: .875rem; }
+.subscription-page .sub-cycle-list { margin-block-start: 8px; }
+.subscription-page #sub-cycle-state:empty { display: none; }
 @media (max-width: 639px) {
     .sub-inbound-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
     .sub-inbound-card { padding: .5rem; gap: .3rem; }

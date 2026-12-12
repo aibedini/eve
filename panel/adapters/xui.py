@@ -1836,7 +1836,7 @@ XUI_COOKIE_SESSION_CACHE = {}  # cache_key -> {'session': requests.Session, 'exp
 
 
 def get_xui_cookie_session(host, username, password, panel_type='auto', cache_key=None,
-                           allow_insecure=False):
+                           allow_insecure=False, *, cache=True):
     """Return a COOKIE-authenticated session (username/password login).
 
     v3 panels are normally accessed with a Bearer API token, but some panel
@@ -1855,10 +1855,11 @@ def get_xui_cookie_session(host, username, password, panel_type='auto', cache_ke
     # one policy must never be reused after the flag flips.
     policy_key = 'insecure' if allow_insecure else 'verified'
     ck = cache_key or f"{host}|{username}|{policy_key}"
-    cached = XUI_COOKIE_SESSION_CACHE.get(ck)
+    cached = XUI_COOKIE_SESSION_CACHE.get(ck) if cache else None
     if cached and now < cached['expiry']:
         return cached['session']
 
+    s = None
     try:
         base, webpath = extract_base_and_webpath(host)
         normalized_type = (panel_type or 'auto').strip().lower()
@@ -1880,17 +1881,21 @@ def get_xui_cookie_session(host, username, password, panel_type='auto', cache_ke
         for use_json in (True, False):
             try:
                 if use_json:
-                    r = s.post(login_url, json=creds, timeout=8, headers={"Accept": "application/json"})
+                    r = s.post(login_url, json=creds, timeout=8, headers={"Accept": "application/json"},
+                               allow_redirects=cache)
                 else:
-                    r = s.post(login_url, data=creds, timeout=8)
+                    r = s.post(login_url, data=creds, timeout=8, allow_redirects=cache)
                 j, err = _safe_response_json(r)
                 if r.status_code == 200 and isinstance(j, dict) and j.get('success'):
-                    XUI_COOKIE_SESSION_CACHE[ck] = {'session': s, 'expiry': now + XUI_SESSION_TTL}
+                    if cache:
+                        XUI_COOKIE_SESSION_CACHE[ck] = {'session': s, 'expiry': now + XUI_SESSION_TTL}
                     return s
             except Exception:
                 continue
     except Exception:
         pass
+    if s is not None:
+        s.close()
     return None
 
 

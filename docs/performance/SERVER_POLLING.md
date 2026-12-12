@@ -1,5 +1,42 @@
 # Per-server adaptive polling
 
+## Optional 3x-ui WebSocket telemetry
+
+Set `EVE_XUI_WS_SERVERS` to a comma-separated list of Eve server IDs (up to 32) in
+the environment shared by the web and background processes. Start with one server
+and restart those processes. Unset the variable and restart to return to REST-only
+collection.
+
+The installer reads the value from Eve's `.env` through its systemd units. For
+Docker Compose, set it in the Compose `.env` and recreate `app` and `background`.
+
+The Redis-backed data fetcher owns one socket per selected, enabled, visible
+Sanaei/auto panel. The upgrade uses the saved panel login and the configured base
+path. It requires verified HTTPS and uses the configured CA bundle when present.
+A token alone cannot establish the stream. HTTP and panels with certificate
+verification disabled continue through the existing REST path.
+
+The Servers page shows WebSocket or REST next to fresh network rates. It refreshes
+the same small, access-filtered API response every five seconds. Status expires
+after eight seconds and online data after twelve. A failed upgrade, stalled stream,
+missing field, or Redis outage leaves the corresponding REST path available.
+Reconnects back off up to five minutes plus jitter. With Redis disabled at startup,
+Eve starts in REST mode.
+
+Only a compact summary is shared through Redis. Online identifiers stay in the
+fetcher's memory and enter the existing account matching logic. Configuration,
+client totals, quota, and usage history continue through the regular snapshot
+pipeline. Validate the upgrade and compare the online count with REST before
+adding servers to the allowlist.
+
+For a server already registered in Eve, use its Eve database ID in both
+`EVE_XUI_WS_SERVERS` and `EVE_TRAFFIC_SNAPSHOT_SHADOW_SERVERS` to pilot the two
+paths on the same panel. Redeploy the web and background processes with the
+same settings. The shadow comparison deliberately uses legacy online reads
+as its reference and never publishes snapshot counters as authoritative.
+The per-server client browser uses 25-row pages and labels the cached Eve
+snapshot if the upstream paged API is unavailable.
+
 ## Problem
 
 The adaptive cadence in `docs/performance/ADAPTIVE_REFRESH.md` decides **how often the

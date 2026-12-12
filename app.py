@@ -114,7 +114,7 @@ from sqlalchemy.exc import (
 )
 from sqlalchemy.orm import joinedload
 
-APP_VERSION = "2.24.2"
+APP_VERSION = "2.24.3"
 GITHUB_REPO = "aibedini/eve"
 APP_START_TS = time.time()
 PROCESS_ROLE = (os.environ.get('EVE_PROCESS_ROLE') or 'combined').strip().lower()
@@ -2654,31 +2654,33 @@ def format_bytes_gb_tb(size):
     else:
         return f"{gb_val:.2f} GB"
 
+def format_remaining_span(milliseconds, lang: str = 'en'):
+    is_fa = _normalize_ui_lang(lang, default='en') == 'fa'
+    try:
+        span = max(0, int(milliseconds))
+    except (TypeError, ValueError, OverflowError):
+        span = 0
+    days, remainder = divmod(span, 86400000)
+    hours, remainder = divmod(remainder, 3600000)
+    minutes = remainder // 60000
+    if is_fa:
+        parts = []
+        if days:
+            parts.append(f"{days} روز")
+        if hours:
+            parts.append(f"{hours} ساعت")
+        if minutes and not days:
+            parts.append(f"{minutes} دقیقه")
+        return f"{' و '.join(parts)} باقی مانده" if parts else "کمتر از یک دقیقه"
+    if days:
+        return f"{days}d {hours}h left" if hours else f"{days}d left"
+    if hours:
+        return f"{hours}h {minutes}m left" if minutes else f"{hours}h left"
+    return f"{minutes}m left" if minutes else "<1m left"
+
+
 def format_remaining_days(timestamp, lang: str = 'en'):
     is_fa = _normalize_ui_lang(lang, default='en') == 'fa'
-
-    def _fmt_future(days: int, hours: int, minutes: int) -> str:
-        if is_fa:
-            parts = []
-            if days > 0:
-                parts.append(f"{days} روز")
-            if hours > 0:
-                parts.append(f"{hours} ساعت")
-            if minutes > 0 and not parts:
-                parts.append(f"{minutes} دقیقه")
-            if not parts:
-                return "امروز"
-            return f"{' و '.join(parts)} باقی مانده"
-
-        if days > 0 and hours > 0:
-            return f"{days}d {hours}h left"
-        if days > 0:
-            return f"{days}d left"
-        if hours > 0:
-            return f"{hours}h left"
-        if minutes > 0:
-            return f"{minutes}m left"
-        return "Today"
 
     def _fmt_expired(days_ago: int, hours_ago: int) -> str:
         if is_fa:
@@ -2735,10 +2737,7 @@ def format_remaining_days(timestamp, lang: str = 'en'):
             return {"text": _fmt_expired(int(days_ago), int(hours_ago)), "days": -int(days_ago), "type": "expired"}
 
         days = delta_ms // 86400000
-        hours = (delta_ms % 86400000) // 3600000
-        minutes = (delta_ms % 3600000) // 60000
-
-        text = _fmt_future(int(days), int(hours), int(minutes))
+        text = format_remaining_span(delta_ms, lang)
 
         if days == 0:
             return {"text": text, "days": 0, "type": "today"}

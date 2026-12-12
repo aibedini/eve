@@ -260,16 +260,17 @@
             const xrayCore = server?.xray_core || '';
             const statusErr = server?.panel_status_error || '';
 
-            if (onlineCount !== null) {
-                statusMeta.appendChild(createBadge('👥 ' + _t('Online: {count}', {count: onlineCount}), 'badge info'));
-            }
+        const onlineBadge = createBadge(onlineCount === null ? '' : '👥 ' + _t('Online: {count}', {count: onlineCount}), 'badge info');
+        onlineBadge.dataset.onlineBase = onlineBadge.textContent;
+        onlineBadge.classList.toggle('hidden', onlineCount === null);
+        statusMeta.appendChild(onlineBadge);
             if (xrayVersion) {
                 statusMeta.appendChild(createBadge(`Xray: ${xrayVersion}`, 'badge info'));
             }
-            if (xrayState) {
-                const stateClass = xrayState === 'running' ? 'badge active' : 'badge inactive';
-                statusMeta.appendChild(createBadge(`Xray: ${xrayState}`, stateClass));
-            }
+        const xrayBadge = createBadge(xrayState ? `Xray: ${xrayState}` : '', xrayState === 'running' ? 'badge active' : 'badge inactive');
+        xrayBadge.dataset.xrayBase = xrayState;
+        xrayBadge.classList.toggle('hidden', !xrayState);
+        statusMeta.appendChild(xrayBadge);
             if (xuiVersion) {
                 statusMeta.appendChild(createBadge(`X-UI: ${xuiVersion}`, 'badge info'));
             }
@@ -349,6 +350,10 @@
             network.dataset.serverNetworkId = String(server.id);
             network.dataset.networkDisabled = String(!server.enabled || isHidden);
             card.appendChild(network);
+        if (IS_SUPERADMIN && server.enabled && !isHidden) {
+            card.appendChild(apiDiagnostics(server.id, createBadge));
+            card.appendChild(clientDirectory(server.id));
+        }
             card.appendChild(actions);
             return card;
         }
@@ -728,6 +733,170 @@
             btn.disabled = false;
             btn.innerHTML = orig;
         }
+    }
+
+    function clientDirectory(serverId) {
+        const fa = document.documentElement.lang === 'fa';
+        const tr = (en, persian) => fa ? persian : en;
+        const details = document.createElement('details');
+        details.className = 'server-api-diagnostics server-client-directory';
+        const summary = document.createElement('summary');
+        summary.textContent = tr('Browse clients', 'مرور کاربران');
+        const form = document.createElement('form');
+        form.className = 'server-client-controls';
+        const input = document.createElement('input');
+        input.type = 'search';
+        input.className = 'form-input';
+        input.maxLength = 120;
+        input.placeholder = tr('Search accounts', 'جست‌وجوی حساب');
+        input.setAttribute('aria-label', input.placeholder);
+        const previous = document.createElement('button');
+        const next = document.createElement('button');
+        for (const [button, label] of [[previous, tr('Previous', 'قبلی')], [next, tr('Next', 'بعدی')]]) {
+            button.type = 'button';
+            button.textContent = label;
+            button.className = 'btn btn-outline';
+            button.disabled = true;
+        }
+        const note = document.createElement('p');
+        note.className = 'field-note';
+        note.setAttribute('role', 'status');
+        const list = document.createElement('ul');
+        form.append(input, previous, next);
+        details.append(summary, form, note, list);
+        let page = 1;
+        let timer;
+        let request;
+
+        async function load(number) {
+            request?.abort();
+            const controller = new AbortController();
+            request = controller;
+            previous.disabled = next.disabled = true;
+            note.textContent = tr('Loading accounts…', 'در حال دریافت حساب‌ها…');
+            const params = new URLSearchParams({page: number, search: input.value.trim()});
+            const timeout = setTimeout(() => controller.abort(), 8000);
+            try {
+                const response = await fetch(`/api/servers/${serverId}/client-page?${params}`, {
+                    cache: 'no-store', signal: controller.signal,
+                });
+                if (!response.ok) throw new Error('Unavailable');
+                const data = await response.json();
+                if (request !== controller) return;
+                if (data.source === 'unavailable') throw new Error('Unavailable');
+                page = number;
+                previous.disabled = page <= 1;
+                next.disabled = page * 25 >= data.total;
+                const source = data.source === 'panel' ? tr('Live panel', 'پنل زنده') : tr('Last Eve snapshot', 'آخرین دادهٔ Eve');
+                note.textContent = `${source} · ${new Intl.NumberFormat(fa ? 'fa' : 'en').format(data.total)}`;
+                list.replaceChildren();
+                for (const account of data.items) {
+                    const row = document.createElement('li');
+                    const email = document.createElement('bdi');
+                    email.textContent = account.email;
+                    const state = document.createElement('span');
+                    state.textContent = account.enabled ? tr('Enabled', 'فعال') : tr('Disabled', 'غیرفعال');
+                    row.append(email, state);
+                    list.append(row);
+                }
+            } catch {
+                if (request === controller) {
+                    list.replaceChildren();
+                    note.textContent = tr('Client list unavailable', 'فهرست کاربران در دسترس نیست');
+                }
+            } finally {
+                clearTimeout(timeout);
+            }
+        }
+        details.addEventListener('toggle', () => {
+            if (details.open) load(1);
+            else {
+                clearTimeout(timer);
+                const pending = request;
+                request = null;
+                pending?.abort();
+            }
+        });
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            clearTimeout(timer);
+            load(1);
+        });
+        input.addEventListener('input', () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => load(1), 300);
+        });
+        previous.addEventListener('click', () => load(page - 1));
+        next.addEventListener('click', () => load(page + 1));
+        return details;
+    }
+
+    function apiDiagnostics(serverId, createBadge) {
+        const fa = document.documentElement.lang === 'fa';
+        const tr = (en, persian) => fa ? persian : en;
+        const details = document.createElement('details');
+        details.className = 'server-api-diagnostics';
+        const summary = document.createElement('summary');
+        summary.textContent = tr('3x-ui API diagnostics', 'بررسی API پنل 3x-ui');
+        const note = document.createElement('p');
+        note.className = 'field-note';
+        note.setAttribute('role', 'status');
+        const list = document.createElement('ul');
+        details.append(summary, note, list);
+        let loading = false;
+        let loaded = false;
+        details.addEventListener('toggle', async () => {
+            if (!details.open || loaded || loading) return;
+            loading = true;
+            note.textContent = tr('Checking panel…', 'در حال بررسی پنل…');
+            const unavailable = tr('Check unavailable. Reopen to retry.', 'بررسی در دسترس نیست. برای تلاش دوباره این بخش را باز کنید.');
+            try {
+                const response = await fetch(`/api/servers/${serverId}/api-capabilities`, {
+                    cache: 'no-store', signal: AbortSignal.timeout(15000),
+                });
+                if (!response.ok) throw new Error('Unavailable');
+                const report = await response.json();
+                const messages = {
+                    listed: tr('Declared routes and live read checks', 'مسیرهای اعلام‌شده و نتیجهٔ بررسی زنده'),
+                    verified_https_required: tr('Verification requires HTTPS with a valid certificate.', 'بررسی به HTTPS با گواهی معتبر نیاز دارد.'),
+                    auth_unavailable: tr('Panel authentication unavailable.', 'احراز هویت پنل در دسترس نیست.'),
+                    unavailable: tr('OpenAPI unavailable. Existing REST paths can still be used.', 'OpenAPI در دسترس نیست. مسیرهای فعلی REST قابل استفاده‌اند.'),
+                };
+                note.textContent = messages[report.state] || unavailable;
+                const features = {
+                    status: tr('Server status', 'وضعیت سرور'),
+                    paged_clients: tr('Paged clients', 'صفحه‌بندی کاربران'),
+                    slim_inbounds: tr('Slim inbounds', 'فهرست سبک اینباندها'),
+                    traffic_snapshot: tr('Traffic snapshot', 'اسنپ‌شات ترافیک'),
+                    node_health: tr('Node health', 'سلامت نودها'),
+                    renewal_preview: tr('Renewal preview', 'پیش‌نمایش تمدید'),
+                    websocket: 'WebSocket',
+                };
+                const states = {
+                    verified: [tr('Verified', 'تأیید شد'), 'active'],
+                    listed: [tr('Declared', 'اعلام شده'), 'info'],
+                    unlisted: [tr('Unlisted', 'در سند نیست'), 'warning'],
+                    scope_denied: [tr('Access denied', 'دسترسی رد شد'), 'warning'],
+                    unavailable: [tr('Unavailable', 'در دسترس نیست'), 'warning'],
+                };
+                list.replaceChildren();
+                for (const [key, label] of Object.entries(features)) {
+                    const state = states[report.features?.[key]];
+                    if (!state) continue;
+                    const row = document.createElement('li');
+                    const name = document.createElement('span');
+                    name.textContent = label;
+                    row.append(name, createBadge(state[0], `badge ${state[1]}`));
+                    list.append(row);
+                }
+                loaded = report.state === 'listed';
+            } catch {
+                note.textContent = unavailable;
+            } finally {
+                loading = false;
+            }
+        });
+        return details;
     }
 
     async function testConnection(id, ev) {

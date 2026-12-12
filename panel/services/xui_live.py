@@ -1,0 +1,233 @@
+"""Bounded, in-memory telemetry from the cookie-only 3x-ui WebSocket."""
+
+import json
+import logging
+import math
+import os
+import random
+import ssl
+import threading
+import time
+
+import requests
+
+from panel.adapters.xui import extract_base_and_webpath, get_xui_cookie_session
+from panel.core.redis_client import get_redis
+
+
+STATUS_TTL = 8
+ONLINE_TTL = 12
+MAX_CONNECTIONS = 32
+MAX_MESSAGE_BYTES = 2 * 1024 * 1024
+_online = {}
+_socket_logger = logging.Logger(__name__ + '.socket', level=logging.CRITICAL)
+
+
+def configured_servers():
+    try:
+        ids = {int(value) for value in os.getenv('EVE_XUI_WS_SERVERS', '').split(',') if value.strip()}
+    except ValueError:
+        return set()
+    return ids if len(ids) <= MAX_CONNECTIONS and all(sid > 0 for sid in ids) else set()
+
+
+def cache_key(server_id):
+    return f'eve:xui-live:{server_id}'
+
+
+def online_index(server_id, now=None):
+    sample = _online.get(server_id)
+    now = time.monotonic() if now is None else now
+    if sample and 0 <= now - sample[0] <= ONLINE_TTL:
+        return {'pairs': set(), 'emails': set(sample[1])}
+    return None
+
+
+def _number(value):
+    # A bound also rejects JSON infinities and pathological integer inputs.
+    if type(value) in (int, float) and 0 <= value < 2**63:
+        return value
+    return None
+
+
+def _read_status(payload):
+    net = payload.get('netIO')
+    net = net if isinstance(net, dict) else {}
+    xray = payload.get('xray')
+    memory = payload.get('mem')
+    cpu = _number(payload.get('cpu'))
+    used = _number(memory.get('current')) if isinstance(memory, dict) else None
+    total = _number(memory.get('total')) if isinstance(memory, dict) else None
+    return {
+        'upload_bps': _number(net.get('up')),
+        'download_bps': _number(net.get('down')),
+        'cpu_percent': cpu if cpu is not None and cpu <= 100 else None,
+        'memory_percent': round(100 * used / total, 1) if total and used is not None and used <= total else None,
+        'xray_state': _xray_state(xray),
+    }
+
+
+def _xray_state(payload):
+    state = payload.get('state') if isinstance(payload, dict) else None
+    return state if state in ('running', 'stop', 'stopped', 'error', 'starting', 'restarting') else None
+
+
+def _online_emails(payload):
+    emails = payload.get('onlineClients')
+    if not isinstance(emails, list) or len(emails) > 10000:
+        return None
+    if any(not isinstance(email, str) or not email.strip() or len(email) > 320 for email in emails):
+        return None
+    return frozenset(email.strip().lower() for email in emails)
+
+
+def _publish(server_id, status, status_at, now):
+    redis = get_redis()
+    if redis is None:
+        return
+    online = _online.get(server_id)
+    sampled_at = time.time()
+    sample = {
+        **status,
+        'server_id': server_id,
+        'sampled_at': sampled_at - (now - status_at),
+        'source': 'websocket',
+    }
+    if online and 0 <= now - online[0] <= ONLINE_TTL:
+        sample['online_count'] = len(online[1])
+        sample['online_sampled_at'] = sampled_at - (now - online[0])
+    try:
+        redis.set(cache_key(server_id), json.dumps(sample), ex=STATUS_TTL)
+    except Exception:
+        # The stream can still supply the in-process refresh worker.
+        pass
+
+
+def _consume(socket, server_id, stop):
+    status = None
+    status_at = time.monotonic()
+    published_at = -math.inf
+    while not stop.is_set():
+        remaining = STATUS_TTL - (time.monotonic() - status_at)
+        if remaining <= 0:
+            return
+        try:
+            raw = socket.recv(timeout=min(1, remaining))
+            message = json.loads(raw)
+        except (TimeoutError, ValueError, RecursionError):
+            continue
+        if not isinstance(message, dict) or not isinstance(message.get('payload'), dict):
+            continue
+        payload = message['payload']
+        now = time.monotonic()
+        if stop.is_set():
+            return
+        if message.get('type') == 'status':
+            candidate = _read_status(payload)
+            if any(value is not None for value in candidate.values()):
+                status = candidate
+                status_at = now
+        elif message.get('type') == 'traffic':
+            emails = _online_emails(payload)
+            if emails is not None:
+                _online[server_id] = (now, emails)
+        elif message.get('type') == 'xray_state' and status is not None:
+            state = _xray_state(payload)
+            if state:
+                status['xray_state'] = state
+        if status is not None and now - published_at >= 2:
+            _publish(server_id, status, status_at, now)
+            published_at = now
+
+
+def _connect(server_id, config, stop):
+    from app import decrypt_server_password
+    from websockets.sync.client import connect
+
+    host, username, encrypted_password, panel_type, allow_insecure = config
+    origin, prefix = extract_base_and_webpath(host)
+    if allow_insecure or not origin.startswith('https://'):
+        return
+    url = f'{origin}{prefix}/ws'
+    session = get_xui_cookie_session(
+        host, username, decrypt_server_password(encrypted_password), panel_type,
+        allow_insecure=allow_insecure, cache=False,
+    )
+    if session is None:
+        return
+    with session:
+        cookie = session.prepare_request(requests.Request('GET', url)).headers.get('Cookie')
+        if not cookie or stop.is_set():
+            return
+        ca_file = session.verify if isinstance(session.verify, str) else requests.certs.where()
+        tls = ssl.create_default_context(cafile=ca_file)
+        with connect(
+            'wss://' + url.removeprefix('https://'), origin=origin, ssl=tls,
+            proxy=None, additional_headers={'Cookie': cookie}, compression=None,
+            open_timeout=5, close_timeout=1, max_size=MAX_MESSAGE_BYTES, max_queue=4,
+            logger=_socket_logger,
+        ) as socket:
+            _consume(socket, server_id, stop)
+
+
+def _run_connection(app, server_id, config, stop):
+    try:
+        _connect(server_id, config, stop)
+    except Exception as exc:
+        # Exception messages can contain a credential-bearing URL or HTTP headers.
+        app.logger.debug('3x-ui telemetry stopped for server %d (%s)', server_id, type(exc).__name__)
+    finally:
+        _online.pop(server_id, None)
+        redis = get_redis()
+        if redis is not None:
+            try:
+                redis.delete(cache_key(server_id))
+            except Exception:
+                pass
+
+
+def run_xui_live():
+    from app import app
+    from panel.models import Server
+
+    ids = configured_servers()
+    connections = {}
+    retries = {}
+    while ids:
+        try:
+            with app.app_context():
+                rows = Server.query.filter(Server.id.in_(ids), Server.enabled.is_(True)).all()
+                eligible = {
+                    row.id: (row.host, row.username, row.password, row.panel_type, bool(row.allow_insecure))
+                    for row in rows
+                    if not row.hidden
+                    and row.host.startswith('https://') and not row.allow_insecure
+                    and row.username and row.password and row.panel_type in ('auto', 'sanaei')
+                }
+        except Exception:
+            app.logger.warning('Could not read configuration for 3x-ui live telemetry')
+            time.sleep(15)
+            continue
+
+        now = time.monotonic()
+        for sid, (config, stop, thread, started) in list(connections.items()):
+            changed = eligible.get(sid) != config
+            if changed:
+                stop.set()
+            if not thread.is_alive():
+                del connections[sid]
+                if changed or now - started >= 45:
+                    retries.pop(sid, None)
+                if not changed:
+                    failures = retries.get(sid, (0, 0))[0] + 1
+                    delay = min(300, 5 * 2 ** min(failures - 1, 6))
+                    retries[sid] = (failures, now + delay + random.uniform(0, 3))
+
+        for sid, config in eligible.items():
+            if sid in connections or now < retries.get(sid, (0, 0))[1]:
+                continue
+            stop = threading.Event()
+            thread = threading.Thread(target=_run_connection, args=(app, sid, config, stop), daemon=True)
+            connections[sid] = (config, stop, thread, now)
+            thread.start()
+        time.sleep(5)

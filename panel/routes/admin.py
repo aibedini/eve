@@ -957,6 +957,41 @@ def download_server_xui_backup(server_id):
     )
 
 
+@bp.route('/api/servers/<int:server_id>/client-page')
+@limiter.limit('60 per minute')
+@superadmin_required
+def server_client_page(server_id):
+    from panel.services.xui_api_report import read_client_page
+
+    server = db.session.get(Server, server_id)
+    if server is None or not server.enabled or server.hidden:
+        return jsonify(error='Server unavailable'), 404
+    page = request.args.get('page', default=1, type=int)
+    search = request.args.get('search', '').strip()
+    if not 1 <= page <= 10000 or len(search) > 120:
+        return jsonify(error='Invalid page or search'), 400
+    result = read_client_page(server, page, search)
+    response = jsonify(result or {'source': 'unavailable', 'items': []})
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@bp.route('/api/servers/<int:server_id>/api-capabilities', methods=['GET'])
+@limiter.limit('12 per minute')
+@permission_required('servers.read')
+def server_api_capabilities(server_id):
+    from app import get_accessible_servers
+    from panel.services.xui_api_report import inspect_api
+
+    visible = get_accessible_servers(current_admin())
+    server = next((row for row in visible if row.id == server_id and not row.hidden), None)
+    if server is None:
+        return jsonify(error='Server unavailable'), 404
+    response = jsonify(inspect_api(server))
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
 @bp.route('/api/servers/<int:server_id>/panel-info', methods=['GET'])
 @login_required
 @permission_required('servers.read')
