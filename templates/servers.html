@@ -844,15 +844,14 @@
         const list = document.createElement('ul');
         details.append(summary, note, list);
         let loading = false;
-        let loaded = false;
         details.addEventListener('toggle', async () => {
-            if (!details.open || loaded || loading) return;
+            if (!details.open || loading) return;
             loading = true;
             note.textContent = tr('Checking panel…', 'در حال بررسی پنل…');
             const unavailable = tr('Check unavailable. Reopen to retry.', 'بررسی در دسترس نیست. برای تلاش دوباره این بخش را باز کنید.');
             try {
                 const response = await fetch(`/api/servers/${serverId}/api-capabilities`, {
-                    cache: 'no-store', signal: AbortSignal.timeout(15000),
+                    cache: 'no-store', signal: AbortSignal.timeout(40000),
                 });
                 if (!response.ok) throw new Error('Unavailable');
                 const report = await response.json();
@@ -878,6 +877,9 @@
                     unlisted: [tr('Unlisted', 'در سند نیست'), 'warning'],
                     scope_denied: [tr('Access denied', 'دسترسی رد شد'), 'warning'],
                     unavailable: [tr('Unavailable', 'در دسترس نیست'), 'warning'],
+                    cookie_required: [tr('Panel password required', 'رمز ورود پنل لازم است'), 'warning'],
+                    cookie_login_failed: [tr('Cookie login failed', 'ورود با کوکی ناموفق بود'), 'warning'],
+                    no_status: [tr('Connected without status', 'متصل شد، بدون پیام وضعیت'), 'warning'],
                 };
                 list.replaceChildren();
                 for (const [key, label] of Object.entries(features)) {
@@ -889,7 +891,13 @@
                     row.append(name, createBadge(state[0], `badge ${state[1]}`));
                     list.append(row);
                 }
-                loaded = report.state === 'listed';
+                const workers = {
+                    streaming: tr('Eve worker is receiving WebSocket data.', 'پردازشگر Eve دادهٔ WebSocket دریافت می‌کند.'),
+                    not_configured: tr('Eve worker is disabled for this server.', 'پردازشگر Eve برای این سرور فعال نشده است.'),
+                    waiting: tr('Eve worker configured. Waiting for fresh WebSocket status.', 'پردازشگر Eve تنظیم شده و منتظر پیام وضعیت تازه است.'),
+                    redis_unavailable: tr('Eve worker status unavailable. Redis could not be read.', 'خواندن وضعیت پردازشگر Eve از Redis ممکن نیست.'),
+                };
+                if (workers[report.websocket_worker]) note.textContent += ' · ' + workers[report.websocket_worker];
             } catch {
                 note.textContent = unavailable;
             } finally {

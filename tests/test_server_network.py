@@ -24,6 +24,32 @@ from panel.services import xui_live
 
 
 class NetworkRatesTests(unittest.TestCase):
+    def test_worker_state_requires_a_fresh_sample_for_the_configured_server(self):
+        redis = Mock()
+        redis.get.return_value = json.dumps({'sampled_at': 98})
+        with patch.object(xui_live, 'configured_servers', return_value={9}), \
+             patch.object(xui_live, 'get_redis', return_value=redis), \
+             patch.object(xui_live.time, 'time', side_effect=[100, 107]):
+            self.assertEqual(xui_live.worker_state(8), 'not_configured')
+            self.assertEqual(xui_live.worker_state(9), 'streaming')
+            self.assertEqual(xui_live.worker_state(9), 'waiting')
+
+    def test_websocket_probe_verifies_the_status_frame(self):
+        socket = Mock()
+        socket.recv.side_effect = [
+            '{"type":"traffic","payload":{"onlineClients":[]}}',
+            '{"type":"status","payload":{"netIO":{"up":0,"down":5}}}',
+        ]
+
+        def answer(_server_id, _config, _event, *, reader):
+            return reader(socket, 1, None)
+
+        server = Mock(id=1, host='https://example.test', panel_type='sanaei', allow_insecure=False)
+        with patch.object(xui_live, '_connect', side_effect=answer), \
+             patch.object(xui_live, '_publish') as publish:
+            self.assertEqual(xui_live.probe(server), 'verified')
+        publish.assert_not_called()
+
     def test_upgrade_uses_prefixed_cookie_route_and_verified_tls(self):
         session = requests.Session()
         session.cookies.set('3x-ui', 'example-cookie', domain='panel.example', path='/prefix', secure=True)

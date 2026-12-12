@@ -35,6 +35,20 @@ def cache_key(server_id):
     return f'eve:xui-live:{server_id}'
 
 
+def worker_state(server_id):
+    if server_id not in configured_servers():
+        return 'not_configured'
+    redis = get_redis()
+    if redis is None:
+        return 'redis_unavailable'
+    try:
+        sample = json.loads(redis.get(cache_key(server_id)) or b'{}')
+        age = time.time() - sample.get('sampled_at', 0)
+        return 'streaming' if 0 <= age <= STATUS_TTL else 'waiting'
+    except Exception:
+        return 'redis_unavailable'
+
+
 def online_index(server_id, now=None):
     sample = _online.get(server_id)
     now = time.monotonic() if now is None else now
@@ -140,7 +154,7 @@ def _consume(socket, server_id, stop):
             published_at = now
 
 
-def _connect(server_id, config, stop):
+def _connect(server_id, config, stop, *, reader=None):
     from app import decrypt_server_password
     from websockets.sync.client import connect
 
@@ -167,7 +181,32 @@ def _connect(server_id, config, stop):
             open_timeout=5, close_timeout=1, max_size=MAX_MESSAGE_BYTES, max_queue=4,
             logger=_socket_logger,
         ) as socket:
-            _consume(socket, server_id, stop)
+            return (reader or _consume)(socket, server_id, stop)
+
+
+def probe(server):
+    if not server.username or not server.password:
+        return 'cookie_required'
+    config = (server.host, server.username, server.password, server.panel_type, bool(server.allow_insecure))
+
+    def check_status(socket, _server_id, _stop):
+        deadline = time.monotonic() + 5
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                frame = json.loads(socket.recv(timeout=remaining))
+            except TimeoutError:
+                break
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(frame, dict) and frame.get('type') == 'status' and isinstance(frame.get('payload'), dict):
+                if any(value is not None for value in _read_status(frame['payload']).values()):
+                    return 'verified'
+        return 'no_status'
+
+    try:
+        return _connect(server.id, config, threading.Event(), reader=check_status) or 'cookie_login_failed'
+    except Exception:
+        return 'unavailable'
 
 
 def _run_connection(app, server_id, config, stop):

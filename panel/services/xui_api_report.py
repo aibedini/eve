@@ -10,6 +10,7 @@ import requests
 
 from panel.adapters.xui import extract_base_and_webpath, get_xui_session
 from panel.core.redis_client import GLOBAL_SERVER_DATA
+from panel.services import xui_live
 
 _FEATURES = {
     'status': ('get', '/panel/api/server/status'),
@@ -65,7 +66,7 @@ def inspect_api(server):
         return report
     cached = cached_report(server)
     if cached is not None:
-        return cached
+        return _with_worker_state(server.id, cached)
     with _lock:
         if server.id in _inflight or len(_inflight) >= 2:
             return dict(report, state='busy')
@@ -77,7 +78,7 @@ def inspect_api(server):
             _reports.move_to_end(server.id)
             while len(_reports) > 128:
                 _reports.popitem(last=False)
-        return report
+        return _with_worker_state(server.id, report)
     finally:
         with _lock:
             _inflight.discard(server.id)
@@ -107,6 +108,15 @@ def _inspect(server, base, report):
             report['features'][feature] = 'scope_denied'
         else:
             report['features'][feature] = 'unavailable'
+    if report['features']['websocket'] == 'listed' and xui_live.worker_state(server.id) != 'streaming':
+        report['features']['websocket'] = xui_live.probe(server)
+
+
+def _with_worker_state(server_id, report):
+    state = xui_live.worker_state(server_id)
+    if state == 'streaming':
+        report = dict(report, features=dict(report['features'], websocket='verified'))
+    return dict(report, websocket_worker=state)
 
 
 def _client_rows(items):
