@@ -4,7 +4,7 @@
 
 Start the ASGI application `panel.live_stream:application` with Uvicorn in a
 separate process, on localhost port 5101, with the same `REDIS_URL` as Eve.
-This uses Redis 6.2 or later and requires installing Uvicorn in the stream
+This uses Redis 6 or later and requires installing Uvicorn in the stream
 process environment. One instance supports up to 256 streams and checks the
 shared snapshot revision four times a second regardless of the number of streams.
 

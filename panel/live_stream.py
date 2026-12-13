@@ -11,6 +11,9 @@ TICKET_PREFIX = 'eve:live-stream:ticket:'
 REVISION_KEY = 'eve:snapshot_delta:revision'
 STREAM_PATH = '/eve-live/stream'
 MAX_CONNECTIONS = 256
+CONSUME_TICKET = """local value = redis.call('GET', KEYS[1])
+if value then redis.call('DEL', KEYS[1]) end
+return value"""
 _active = 0
 _reader = None
 _revision = None
@@ -90,7 +93,7 @@ async def application(scope, receive, send):
     disconnect = None
     try:
         try:
-            raw = await _reader.getdel(TICKET_PREFIX + ticket)
+            raw = await _reader.eval(CONSUME_TICKET, 1, TICKET_PREFIX + ticket)
             claim = json.loads(raw) if raw else None
         except Exception:
             return await _status(send, 503)

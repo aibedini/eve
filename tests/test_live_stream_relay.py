@@ -13,7 +13,7 @@ class LiveStreamRelayTest(unittest.IsolatedAsyncioTestCase):
         key, claim = redis.set.call_args.args
         self.assertEqual(redis.set.call_args.kwargs['ex'], 15)
         self.assertEqual(key, live_stream.TICKET_PREFIX + ticket)
-        relay_redis = Mock(getdel=AsyncMock(side_effect=[claim, None]))
+        relay_redis = Mock(eval=AsyncMock(side_effect=[claim, None]))
         scope = {'type': 'http', 'method': 'GET', 'path': live_stream.STREAM_PATH,
                  'query_string': f'ticket={ticket}'.encode()}
         with (patch.object(live_stream, '_reader', relay_redis),
