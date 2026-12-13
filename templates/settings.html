@@ -14,6 +14,12 @@
             <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
             {{ _('General') }}
         </button>
+        {% if is_superadmin %}
+        <button class="settings-tab" data-settings-tab="xui-recovery" data-onclick="switchTab('xui-recovery', this)">
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6M8 13h3l2-4 2 5h2"></path></svg>
+            {{ 'بازیابی X-UI' if panel_lang == 'fa' else 'X-UI Recovery' }}
+        </button>
+        {% endif %}
         <button class="settings-tab" data-settings-tab="templates" data-onclick="switchTab('templates', this)">
             <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
             {{ _('Notification Templates') }}
@@ -209,7 +215,39 @@
             </div>
         </div>
 
-        <div id="tab-templates" class="tab-pane">
+    {% if is_superadmin %}
+    <div id="tab-xui-recovery" class="tab-pane">
+        <section class="panel-card xui-recovery" id="xui-recovery" aria-labelledby="xui-recovery-title">
+            <div class="panel-card-header">
+                <div class="header-content">
+                    <h2 id="xui-recovery-title">{{ 'بازیابی خودکار X-UI' if panel_lang == 'fa' else 'Automatic X-UI Recovery' }}</h2>
+                    <p class="text-secondary">{{ 'در حالت مشاهده فقط رخداد ثبت می‌شود. ری‌استارت می‌تواند اتصال پنل را موقتاً قطع کند.' if panel_lang == 'fa' else 'Observation mode records events. Restart mode can briefly interrupt panel access.' }}</p>
+                </div>
+            </div>
+            <div id="xui-recovery-rules" class="xui-recovery-rules"></div>
+            <p class="field-note" id="xui-recovery-feedback" role="status"></p>
+            <div class="xui-recovery-actions">
+                <button type="button" class="btn btn-outline" id="xui-recovery-add" disabled>{{ 'افزودن قاعده' if panel_lang == 'fa' else 'Add rule' }}</button>
+                <button type="button" class="btn btn-primary" id="xui-recovery-save" disabled>{{ _('Save') }}</button>
+                <button type="button" class="btn btn-outline" id="xui-recovery-refresh">{{ _('Refresh') }}</button>
+            </div>
+        </section>
+        <section class="panel-card xui-recovery-history" aria-labelledby="xui-recovery-history-title">
+            <div class="panel-card-header">
+                <div class="header-content">
+                    <h2 id="xui-recovery-history-title">{{ 'تاریخچهٔ رخدادهای بازیابی' if panel_lang == 'fa' else 'Recovery history' }}</h2>
+                    <p class="text-secondary">{{ 'آخرین ۵۰ رخداد، از برقرار شدن شرط تا نتیجهٔ اقدام' if panel_lang == 'fa' else 'Latest 50 events, including condition matches and action results' }}</p>
+                </div>
+            </div>
+            <p class="field-note" id="xui-recovery-history-status" role="status"></p>
+            <ul class="xui-recovery-events" id="xui-recovery-events"></ul>
+            <button type="button" class="btn btn-outline" id="xui-recovery-history-refresh">{{ _('Refresh') }}</button>
+        </section>
+    </div>
+    <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='xui-recovery-settings.js') }}" defer></script>
+    {% endif %}
+
+    <div id="tab-templates" class="tab-pane">
             <div class="panel-card">
                 <div class="panel-card-header">
                     <div class="header-content">
@@ -422,20 +460,6 @@
             </div>
 
         <div id="telegram-subtab-backup" class="telegram-subpane" role="tabpanel">
-            {% if is_superadmin %}
-            <details class="panel-card xui-recovery" id="xui-recovery">
-                <summary>{{ 'بازیابی خودکار پنل‌های X-UI' if panel_lang == 'fa' else 'Automatic X-UI recovery' }}</summary>
-                <p class="field-note">{{ 'ابتدا حالت آزمایشی را بررسی کنید. حالت ری‌استارت می‌تواند اتصال مدیریت پنل را موقتاً قطع کند.' if panel_lang == 'fa' else 'Review observation mode first. Restart mode can briefly interrupt access to the panel.' }}</p>
-                <div id="xui-recovery-rules" class="xui-recovery-rules"></div>
-                <p class="field-note" id="xui-recovery-feedback" role="status"></p>
-                <div class="xui-recovery-actions">
-                    <button type="button" class="btn btn-outline" id="xui-recovery-add" disabled>{{ 'افزودن قاعده' if panel_lang == 'fa' else 'Add rule' }}</button>
-                    <button type="button" class="btn btn-primary" id="xui-recovery-save" disabled>{{ _('Save') }}</button>
-                    <button type="button" class="btn btn-outline" id="xui-recovery-refresh">{{ _('Refresh') }}</button>
-                </div>
-            </details>
-            <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='xui-recovery-settings.js') }}" defer></script>
-            {% endif %}
             <div class="panel-card" style="margin-bottom: 24px;">
                 <div class="panel-card-header">
                     <div class="header-content">
@@ -4185,13 +4209,6 @@
     });
 
     function activateSettingsHash() {
-        if (window.location.hash === '#tab-xui-recovery') {
-            switchTab('telegram', null, false);
-            switchTelegramTab('backup');
-            const recovery = document.getElementById('xui-recovery');
-            if (recovery) recovery.open = true;
-            return;
-        }
         const requested = window.location.hash.startsWith('#tab-')
             ? window.location.hash.slice(5)
             : 'overview';

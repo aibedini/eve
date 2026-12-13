@@ -1,8 +1,8 @@
 (() => {
     'use strict';
     const get = id => document.getElementById(id);
-    const details = get('xui-recovery');
-    if (!details) return;
+    const pane = get('tab-xui-recovery');
+    if (!pane) return;
     const fa = document.documentElement.lang === 'fa';
     const tr = (en, persian) => fa ? persian : en;
     const root = get('xui-recovery-rules');
@@ -12,6 +12,7 @@
     const endpoint = '/api/settings/xui-recovery';
     let servers = [];
     let loaded = false;
+    let loading = false;
     let dirty = false;
     const metrics = {
         cpu_percent: ['CPU ≥ %', 90],
@@ -151,10 +152,70 @@
         save.disabled = false;
         dirty = false;
         loaded = true;
+        renderHistory(data.history || []);
+    }
+
+    const historyList = get('xui-recovery-events');
+    const historyStatus = get('xui-recovery-history-status');
+    function renderHistory(events) {
+        const labels = {
+            condition_matched: tr('Condition matched', 'شرط برقرار شد'),
+            cooldown: tr('Action deferred by cooldown', 'اقدام به‌دلیل فاصلهٔ مجاز انجام نشد'),
+            action: tr('Action result', 'نتیجهٔ اقدام'),
+        };
+        const results = {
+            observation_only: tr('Observation only', 'فقط مشاهده'),
+            observe: tr('Observe only', 'فقط مشاهده'),
+            restart: tr('Restart mode', 'حالت ری‌استارت'),
+            acknowledged: tr('Restart accepted', 'درخواست ری‌استارت پذیرفته شد'),
+            unconfirmed: tr('Restart unconfirmed', 'ری‌استارت تأیید نشد'),
+            sent: tr('Telegram sent', 'اعلان تلگرام ارسال شد'),
+            failed: tr('Telegram delivery failed', 'ارسال اعلان تلگرام ناموفق بود'),
+            not_configured: tr('Telegram destination unavailable', 'مقصد تلگرام در دسترس نیست'),
+        };
+        historyList.replaceChildren();
+        historyStatus.textContent = events.length ? '' : tr('No recovery events recorded yet.', 'هنوز رخدادی ثبت نشده است.');
+        for (const event of events) {
+            const row = el('li', 'xui-recovery-event');
+            const header = el('div', 'xui-recovery-event-head');
+            header.append(el('strong', '', event.server_name || (event.server_id ? '#' + event.server_id : 'X-UI')));
+            if (event.at) {
+                const time = el('time', 'text-secondary', new Date(event.at).toLocaleString(fa ? 'fa-IR' : 'en'));
+                time.dateTime = event.at;
+                header.append(time);
+            }
+            row.append(header);
+            if (!event.kind) {
+                row.append(el('p', 'xui-recovery-event-message', event.message));
+            } else {
+                const details = [labels[event.kind], results[event.result] || event.result,
+                    event.telegram && event.telegram !== 'disabled' ? results[event.telegram] || event.telegram : '',
+                    event.source === 'websocket' ? 'WebSocket' : event.source === 'rest' ? 'REST' : '',
+                    event.kind !== 'action' ? results[event.mode] : '', event.join?.toUpperCase(),
+                    event.duration ? event.duration + ' s' : ''].filter(Boolean);
+                row.append(el('p', 'field-note', details.join(' · ')));
+                const checks = el('ul', 'xui-recovery-event-checks');
+                for (const check of event.checks || []) {
+                    const label = metrics[check.metric]?.[0] || check.metric;
+                    const status = check.value == null ? tr('No data', 'بدون داده') :
+                        check.matched ? tr('Matched', 'برقرار') : tr('Condition unmet', 'برقرار نیست');
+                    const value = new Intl.NumberFormat(fa ? 'fa-IR' : 'en', {maximumFractionDigits: 2});
+                    const actual = Number.isFinite(check.value) ? value.format(check.value) : '–';
+                    const threshold = value.format(check.threshold);
+                    const marker = event.newly_matched?.includes(check.metric) ? tr(' · New match', ' · تازه برقرار شد') : '';
+                    checks.append(el('li', '', label + ' · ' + tr('Measured ', 'اندازه‌گیری ') + actual +
+                        ' · ' + tr('Threshold ', 'آستانه ') + threshold + ' · ' + status + marker));
+                }
+                row.append(checks);
+            }
+            historyList.append(row);
+        }
     }
 
     async function load() {
+        if (loading) return;
         if (dirty && !window.confirm(tr('Discard unsaved edits?', 'ویرایش‌های ذخیره‌نشده کنار گذاشته شوند؟'))) return;
+        loading = true;
         try {
             const res = await fetch(endpoint, {cache: 'no-store'});
             if (!res.ok) throw new Error();
@@ -163,10 +224,29 @@
             feedback.textContent = data.rules.length ? '' : tr('No recovery rules yet.', 'هنوز قاعده‌ای تعریف نشده است.');
         } catch {
             feedback.textContent = tr('Could not load recovery settings.', 'دریافت تنظیمات بازیابی ممکن نیست.');
+        } finally {
+            loading = false;
         }
     }
 
-    details.addEventListener('toggle', () => { if (details.open && !loaded) load(); });
+    const observer = new MutationObserver(() => {
+        if (pane.classList.contains('active') && !loaded) load();
+    });
+    observer.observe(pane, {attributes: true, attributeFilter: ['class']});
+    if (pane.classList.contains('active')) load();
+    get('xui-recovery-history-refresh').addEventListener('click', async event => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+            const res = await fetch(endpoint + '/history', {cache: 'no-store'});
+            if (!res.ok) throw new Error();
+            renderHistory((await res.json()).history);
+        } catch {
+            historyStatus.textContent = tr('Could not load recovery history.', 'دریافت تاریخچه ممکن نیست.');
+        } finally {
+            button.disabled = false;
+        }
+    });
     root.addEventListener('input', () => { dirty = true; });
     get('xui-recovery-refresh').addEventListener('click', load);
     add.addEventListener('click', () => {

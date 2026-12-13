@@ -5002,7 +5002,12 @@ html[data-theme="light"] .server-icon {
 .server-card .server-live-details li > bdi { flex: 0 0 42%; min-inline-size: 0; }
 .server-card .server-live-details li > span { text-align: end; overflow-wrap: anywhere; white-space: pre-line; }
 .xui-recovery { margin-block-end: 16px; }
-.xui-recovery summary { cursor: pointer; font-weight: 600; color: var(--text-primary); }
+.xui-recovery-events, .xui-recovery-event-checks { list-style: none; padding: 0; }
+.xui-recovery-events { display: grid; gap: 10px; margin-block: 12px; }
+.xui-recovery-event { border: 1px solid var(--border-color); border-radius: 10px; padding: 12px; overflow-wrap: anywhere; }
+.xui-recovery-event-head { display: flex; flex-wrap: wrap; gap: 6px 16px; justify-content: space-between; }
+.xui-recovery-event-checks { display: grid; gap: 4px; margin-block: 6px 0; font-size: .875rem; }
+.xui-recovery-event-message { white-space: pre-line; }
 .xui-recovery-rules { display: grid; gap: 12px; margin-block: 12px; }
 .xui-recovery-rule { min-inline-size: 0; padding: 12px; border: 1px solid var(--border-color); border-radius: 12px; }
 .xui-recovery-rule legend { padding-inline: 8px; color: var(--text-primary); }

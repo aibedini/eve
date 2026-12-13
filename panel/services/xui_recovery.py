@@ -5,16 +5,18 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import requests
+from sqlalchemy import and_, or_
 from sqlalchemy.exc import IntegrityError
 
 from panel.adapters.xui import extract_base_and_webpath, fetch_server_status, get_xui_session
 from panel.core.redis_client import get_redis
 from panel.extensions import db
-from panel.models import Admin, Server, SystemSetting
+from panel.models import Admin, HealthLog, Server, SystemSetting
 from panel.services import xui_live
 
 RULES_KEY = 'xui_recovery_rules'
 STATE_PREFIX = 'xui_recovery_state:'
+LOG_CATEGORY = 'xui_recovery'
 METRICS = {
     'cpu_percent': ('gte', 0, 100),
     'memory_percent': ('gte', 0, 100),
@@ -142,7 +144,8 @@ def evaluate(rule, previous, sample):
         else:
             matches.append(actual <= expected)
     met = all(match is True for match in matches) if rule['join'] == 'all' else True in matches
-    state = {'state': 'monitoring', 'sampled_at': stamp, 'source': source, 'values': values}
+    state = {'state': 'monitoring', 'sampled_at': stamp, 'source': source, 'values': values,
+             'matched': [check['metric'] for check, match in zip(rule['conditions'], matches) if match]}
     if not met:
         state['state'] = 'insufficient_metrics' if None in matches else 'monitoring'
         return state, False
@@ -263,6 +266,27 @@ def _eligible(server):
             and server.panel_type in ('auto', 'sanaei'))
 
 
+def _log_details(server, rule, state, kind, **extra):
+    return {
+        'kind': kind, 'server_id': server.id, 'server_name': server.name, 'mode': rule['mode'],
+        'join': rule['join'], 'duration': rule['duration'], 'source': state.get('source'),
+        'checks': [{'metric': check['metric'], 'threshold': check['value'],
+                    'value': state.get('values', {}).get(check['metric']),
+                    'matched': check['metric'] in state.get('matched', [])}
+                   for check in rule['conditions']],
+        **extra,
+    }
+
+
+def history(limit=50):
+    rows = (HealthLog.query.filter(or_(
+        HealthLog.category == LOG_CATEGORY,
+        and_(HealthLog.category == 'server', HealthLog.message.like('Eve · % · X-UI recovery%')),
+    )).order_by(HealthLog.timestamp.desc(), HealthLog.id.desc()).limit(limit).all())
+    return [{'id': row.id, 'at': row.timestamp.isoformat() + 'Z' if row.timestamp else None,
+             'message': row.message, **_decode(row.details, {})} for row in rows]
+
+
 def run_check(app, rule, previous):
     from app import _add_health_log
 
@@ -275,6 +299,11 @@ def run_check(app, rule, previous):
             return state
         state, trigger = evaluate(rule, previous, _sample(server, time.time(), rule['conditions']))
         stamp = time.time()
+        newly_matched = set(state.get('matched', ())) - set(previous.get('matched', ()))
+        if newly_matched:
+            _add_health_log('info', LOG_CATEGORY, f'X-UI recovery conditions matched for {server.name}',
+                            details=_log_details(server, rule, state, 'condition_matched',
+                                                 newly_matched=sorted(newly_matched)))
         if state.get('since') is not None and state['since'] == previous.get('since') and previous.get('acted'):
             state.update(state='cooldown', acted=True)
         elif trigger:
@@ -289,18 +318,22 @@ def run_check(app, rule, previous):
             if not _reserve(server_id, rule, stamp):
                 state['state'] = 'cooldown'
                 state['acted'] = True
+                _add_health_log('info', LOG_CATEGORY, f'X-UI recovery cooldown for {server.name}',
+                                details=_log_details(server, rule, state, 'cooldown'))
             else:
                 result = _restart(server) if rule['mode'] == 'restart' else 'observation_only'
                 conditions = ', '.join(f"{check['metric']}={state['values'].get(check['metric'])}"
                                        f" ({METRICS[check['metric']][0]} {check['value']})" for check in rule['conditions'])
                 message = f"Eve · {server.name} · X-UI recovery\nResult: {result}\n{rule['join'].upper()} for {rule['duration']}s · {state['source']}\n{conditions}"
                 _persist_state(server_id, {'result': result})
-                _add_health_log('warning', 'server', message, details={'server_id': server_id, 'result': result})
                 try:
                     notification = _alert(rule, message)
                 except Exception:
                     notification = 'failed'
                 _persist_state(server_id, {'telegram': notification})
+                _add_health_log('warning', LOG_CATEGORY, message,
+                                details=_log_details(server, rule, state, 'action',
+                                                     result=result, telegram=notification))
                 state.update(state='cooldown', acted=True)
         state.setdefault('since', None)
         state.setdefault('acted', False)

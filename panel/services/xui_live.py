@@ -37,6 +37,23 @@ def cache_key(server_id):
     return f'eve:xui-live:{server_id}'
 
 
+def fresh_status(server_id, now=None):
+    """Read a bounded-life WebSocket sample across worker processes."""
+    if server_id not in configured_servers():
+        return None
+    redis = get_redis()
+    if redis is None:
+        return None
+    try:
+        sample = json.loads(redis.get(cache_key(server_id)) or b'{}')
+        now = time.time() if now is None else now
+        return sample if 0 <= now - sample['sampled_at'] <= STATUS_TTL else None
+    except (ValueError, TypeError, KeyError):
+        return None
+    except Exception:
+        return None
+
+
 def worker_state(server_id):
     if server_id not in configured_servers():
         return 'not_configured'
@@ -120,6 +137,8 @@ def _publish(server_id, status, status_at, now):
 
 
 def _consume(socket, server_id, stop):
+    from panel.adapters.xui_traffic_snapshot import invalidate_baseline
+
     status = None
     status_at = time.monotonic()
     published_at = -math.inf
@@ -173,8 +192,10 @@ def _consume(socket, server_id, stop):
             details.put('outbounds', details.traffic_rows(payload), wall)
             details.route_counters('outbound', payload, wall)
         elif kind == 'inbounds' and isinstance(payload, list):
+            invalidate_baseline(server_id)
             details.pending_wake = True
         elif kind == 'invalidate' and isinstance(payload, dict) and payload.get('type') in ('inbounds', 'clients'):
+            invalidate_baseline(server_id)
             details.pending_wake = True
         elif kind == 'notification' and isinstance(payload, dict):
             details.put('notification', {'title': xui_live_details._label(payload.get('title')),

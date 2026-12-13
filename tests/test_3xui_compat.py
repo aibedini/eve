@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from unittest import mock
 from urllib.parse import parse_qs, urlparse
 
@@ -603,6 +603,50 @@ class SubscriptionPathAuthorityTests(unittest.TestCase):
 
 
 class TrafficSnapshotTrialTests(unittest.TestCase):
+    def test_fast_read_requires_parity_and_stops_after_invalidation(self):
+        import logging
+        import requests
+        from panel.adapters.xui_traffic_snapshot import TrafficSnapshotTrial, invalidate_baseline
+
+        panel = SimpleNamespace(id=12, host='https://panel.example/private/')
+        source = [{'id': 1, 'up': 20, 'down': 30, 'settings': {'clients': [{'email': 'demo'}]}, 'clientStats': [
+            {'inboundId': 1, 'email': 'demo', 'up': 20, 'down': 30},
+        ]}]
+        snapshot = {'version': 1, 'revision': 'a' * 64,
+                    'structure': {'inbounds': [{'id': 1}], 'attachments': [{'inboundId': 1, 'email': 'demo'}]},
+                    'inboundTraffic': [{'id': 1, 'up': 20, 'down': 30}],
+                    'clients': [{'inboundId': 1, 'email': 'demo', 'up': 20, 'down': 30}],
+                    'onlineEmails': ['demo']}
+        with requests.Session() as session:
+            trial = TrafficSnapshotTrial(panel, session)
+            trial.fast = True
+            trial.legacy_responses = 2
+            response = Mock(status_code=200, content=b'{}')
+            response.json.return_value = {'success': True, 'obj': snapshot}
+            with patch.object(session, 'get', return_value=response):
+                self.assertIsNone(trial.read_delta())
+                trial.compare(source, {'pairs': set(), 'emails': {'demo'}}, None, logging.getLogger(__name__))
+                snapshot.pop('structure')
+                snapshot['clients'][0]['up'] = 25
+                self.assertEqual(trial.read_delta()[0][0]['clientStats'][0]['up'], 25)
+                invalidate_baseline(panel.id)
+                self.assertIsNone(trial.read_delta())
+
+    def test_delta_keeps_structure_and_refuses_changed_service_terms(self):
+        from panel.adapters.xui_traffic_snapshot import _apply_delta
+
+        source = [{'id': 1, 'up': 100, 'down': 100, 'settings': 'original',
+                   'clientStats': [{'inboundId': 1, 'email': 'demo', 'up': 100, 'down': 100, 'expiryTime': 1}]}]
+        snapshot = {'inboundTraffic': [{'id': 1, 'up': 150, 'down': 125}],
+                    'clients': [{'inboundId': 1, 'email': 'demo', 'up': 150, 'down': 125, 'expiryTime': 1}],
+                    'onlineTree': {'1': ['demo']}, 'onlineEmails': ['demo']}
+        inbounds, online = _apply_delta(source, snapshot)
+        self.assertEqual((inbounds[0]['settings'], inbounds[0]['clientStats'][0]['up']), ('original', 150))
+        self.assertEqual(online, {'pairs': {(1, 'demo')}, 'emails': set()})
+        self.assertEqual(source[0]['clientStats'][0]['up'], 100)
+        snapshot['clients'][0]['expiryTime'] = 2
+        self.assertIsNone(_apply_delta(source, snapshot))
+
     def test_reuses_revision_and_compares_fresh_counters(self):
         from panel.adapters.xui_traffic_snapshot import TrafficSnapshotTrial
 

@@ -30,7 +30,17 @@ PERSISTED_DOMAIN_PATH = '/etc/eve-manager/domain'
 def xui_recovery_settings():
     from panel.services import xui_recovery
 
-    response = jsonify(xui_recovery.view())
+    response = jsonify(**xui_recovery.view(), history=xui_recovery.history())
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@bp.get('/api/settings/xui-recovery/history')
+@superadmin_required
+def xui_recovery_history():
+    from panel.services import xui_recovery
+
+    response = jsonify(history=xui_recovery.history())
     response.headers['Cache-Control'] = 'no-store'
     return response
 
@@ -52,7 +62,7 @@ def save_xui_recovery_settings():
         return jsonify(error=str(exc)), 400
     _set_system_setting_value(xui_recovery.RULES_KEY, json.dumps(saved))
     db.session.commit()
-    return jsonify(xui_recovery.view())
+    return jsonify(**xui_recovery.view(), history=xui_recovery.history())
 
 
 def _nginx_conf_path() -> str:

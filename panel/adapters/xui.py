@@ -1439,6 +1439,9 @@ def _reconcile_client_inbounds(user, server, email, client_uuid, target_inbound_
             except Exception:
                 pass
         if native_membership_used:
+            from panel.adapters.xui_traffic_snapshot import invalidate_baseline
+
+            invalidate_baseline(server.id)
             fetch_and_update_server_data(server.id)
         else:
             with serialized_server_snapshot_write(server.id):

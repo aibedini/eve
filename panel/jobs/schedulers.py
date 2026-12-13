@@ -657,10 +657,13 @@ def _scheduler_finish(sid, future, *, now=None):
             except Exception:
                 pass
         if publish_needed:
+            publishing = time.perf_counter()
             try:
                 if publish_snapshot_to_redis(
                         [sid], expected_server_revisions={sid: revision_before}):
                     refresh_policy.note_snapshot_publish(sid, now=moment)
+                    refresh_policy.sync_event('sync.server.redis_publish', server_id=sid,
+                                              duration_ms=round((time.perf_counter() - publishing) * 1000, 1))
             except Exception:
                 pass
         if probe_cycle:
@@ -668,7 +671,10 @@ def _scheduler_finish(sid, future, *, now=None):
                 probe_cycle, 'after_redis_publish', counts=probe_counts)
         block = result.get('block')
         if block:
+            recording = time.perf_counter()
             _record_fetch_transitions(sid, block)
+            refresh_policy.sync_event('sync.server.sms_ledger', server_id=sid,
+                                      duration_ms=round((time.perf_counter() - recording) * 1000, 1))
         refresh_policy.note_server_result(
             sid, True, now=moment, duration_ms=duration_ms, changed=changed)
         try:

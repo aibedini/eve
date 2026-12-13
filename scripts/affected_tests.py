@@ -36,6 +36,9 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 #: path prefix -> (tier-1 modules, tier-2 extra modules). Longest prefix wins, so a more
 #: specific mapping can refine a broad one.
 MAPPING = (
+    ('panel/live_stream.py', (
+        ['tests.test_live_stream_relay'], ['tests.test_sse_updates'],
+    )),
     ('telegram_bot_worker.py', (
         ['tests.test_telegram_workspace', 'tests.test_telegram_rotate'],
         ['tests.test_telegram_reseller_scoping', 'tests.test_telegram_reseller_bots'],

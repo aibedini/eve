@@ -36,6 +36,33 @@ class RecoveryTests(unittest.TestCase):
             recovery.normalize_rules([policy(mode='restart', join='any', conditions=[low, high])], {9})
         recovery.normalize_rules([policy(mode='restart', conditions=[low, high])], {9})
 
+    def test_partial_and_match_is_logged_once_before_action(self):
+        from contextlib import nullcontext
+        from sys import modules
+
+        server = SimpleNamespace(id=9, name='Example', enabled=True, hidden=False,
+                                 allow_insecure=False, host='https://panel.test', panel_type='sanaei')
+        rule = policy(conditions=[{'metric': 'memory_percent', 'value': 90},
+                                  {'metric': 'cpu_percent', 'value': 85}])
+        samples = [(100, 'rest', {'memory_percent': 95, 'cpu_percent': 20}),
+                   (110, 'rest', {'memory_percent': 96, 'cpu_percent': 25})]
+        log = Mock()
+        with (patch.dict(modules, {'app': SimpleNamespace(_add_health_log=log)}),
+              patch.object(recovery, 'db') as database,
+              patch.object(recovery, '_sample', side_effect=samples),
+              patch.object(recovery, '_persist_state')):
+            database.session.get.return_value = server
+            application = SimpleNamespace(app_context=nullcontext)
+            state = recovery.run_check(application, rule, {})
+            recovery.run_check(application, rule, state)
+        log.assert_called_once()
+        details = log.call_args.kwargs['details']
+        self.assertEqual((details['kind'], details['newly_matched']), ('condition_matched', ['memory_percent']))
+        self.assertEqual(details['checks'], [
+            {'metric': 'memory_percent', 'threshold': 90, 'value': 95, 'matched': True},
+            {'metric': 'cpu_percent', 'threshold': 85, 'value': 20, 'matched': False},
+        ])
+
     def test_restart_uses_panel_endpoint_once_with_no_redirects(self):
         response = Mock(status_code=200)
         response.__enter__ = Mock(return_value=response)

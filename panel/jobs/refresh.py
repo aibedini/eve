@@ -1743,6 +1743,15 @@ def fetch_and_update_server_data(server_id: int):
 
 
 def _fetch_and_update_server_data_inner(server_id: int):
+    from app import app
+
+    # Also called from request handlers. Isolate the read session from a
+    # caller's pending ownership, billing or membership transaction.
+    with app.app_context():
+        return _sync_server_snapshot(server_id)
+
+
+def _sync_server_snapshot(server_id: int):
     """Fetch a single server's inbounds and update GLOBAL_SERVER_DATA in-place.
 
     Returns a small result dict rather than only committing into the shared snapshot,
@@ -1752,6 +1761,17 @@ def _fetch_and_update_server_data_inner(server_id: int):
     caller can forget it.
     """
     from app import app, process_inbounds, format_bytes  # deferred: app-level helper, avoids circular import
+    from panel.services import xui_live
+
+    started = checkpoint = time.perf_counter()
+    timings = {}
+
+    def stage(name):
+        nonlocal checkpoint
+        now = time.perf_counter()
+        timings[name + '_ms'] = round((now - checkpoint) * 1000, 1)
+        checkpoint = now
+
     probe_cycle = memory_probe.begin_cycle()
     memory_probe.record(probe_cycle, 'idle_before_fetch', counts={'servers': 1})
     server = db.session.get(Server, int(server_id))
@@ -1763,6 +1783,11 @@ def _fetch_and_update_server_data_inner(server_id: int):
     admin_user = Admin.query.filter(or_(Admin.is_superadmin == True, Admin.role == 'superadmin')).first()
     if not admin_user:
         admin_user = SimpleNamespace(role='superadmin', id=0, is_superadmin=True)
+    else:
+        db.session.expunge(admin_user)
+    db.session.expunge(server)
+    db.session.rollback()
+    stage('db_read')
 
     session_obj, error = get_xui_session(server)
     if error:
@@ -1770,9 +1795,15 @@ def _fetch_and_update_server_data_inner(server_id: int):
 
     trial = TrafficSnapshotTrial.for_server(server, session_obj)
     polling_session = trial.polling_session if trial is not None else session_obj
-    inbounds, fetch_error, detected_type = fetch_inbounds(polling_session, server.host, server.panel_type)
-    if fetch_error:
-        raise RuntimeError(fetch_error)
+    delta = trial.read_delta() if trial is not None else None
+    if delta is None:
+        inbounds, fetch_error, detected_type = fetch_inbounds(polling_session, server.host, server.panel_type)
+        if fetch_error:
+            raise RuntimeError(fetch_error)
+    else:
+        inbounds, _ = delta
+        detected_type = server.panel_type
+    stage('inbounds')
     raw_client_rows = 0
     for raw_inbound in inbounds if isinstance(inbounds, list) else []:
         settings = raw_inbound.get('settings') if isinstance(raw_inbound, dict) else None
@@ -1791,17 +1822,33 @@ def _fetch_and_update_server_data_inner(server_id: int):
                 'raw_client_rows': raw_client_rows, 'inflight_work': 1})
 
     from panel.services.xui_live import online_index as live_online_index
-    online_index = live_online_index(server.id) if trial is None else None
+    online_index = delta[1] if delta is not None else live_online_index(server.id) if trial is None else None
     online_error = None
     if online_index is None:
         online_index, online_error = fetch_onlines(polling_session, server.host, server.panel_type)
-    status_payload, status_error, _status_type = fetch_server_status(session_obj, server.host, server.panel_type)
+    stage('online')
+    live_status = xui_live.fresh_status(server.id) if trial is None or delta is not None else None
+    previous = next((row for row in GLOBAL_SERVER_DATA.get('servers_status', [])
+                     if row.get('server_id') == server.id), {})
+    checked_at = previous.get('panel_status_checked_at')
+    try:
+        metadata_age = (datetime.utcnow() - datetime.fromisoformat(checked_at)).total_seconds()
+    except (ValueError, TypeError):
+        metadata_age = float('inf')
+    if live_status and 0 <= metadata_age < 60 and not previous.get('panel_status_error'):
+        status_payload = {key: previous.get(key) for key in ('xui_version', 'xray_version', 'xray_core')}
+        status_payload['xray_state'] = live_status.get('xray_state')
+        status_error = None
+    else:
+        status_payload, status_error, _status_type = fetch_server_status(session_obj, server.host, server.panel_type)
+        checked_at = datetime.utcnow().isoformat()
+    stage('panel_status')
     compatibility = resolve_server_compatibility(
         server,
         session_obj=session_obj,
         status_payload=status_payload,
     )
-    if trial is not None and compatibility.profile.traffic_snapshot:
+    if trial is not None and delta is None and compatibility.profile.traffic_snapshot:
         trial.compare(inbounds, online_index, online_error, app.logger)
     # This bounded-TTL settings read supplies authoritative 3.8 subscription
     # paths before process_inbounds builds links. The public request path remains
@@ -1816,13 +1863,19 @@ def _fetch_and_update_server_data_inner(server_id: int):
         if status_payload.get('online_count') is None and not online_error:
             status_payload['online_count'] = online_count
 
-    if persist_detected_panel_type(server, detected_type):
-        app.logger.info("Detected panel type for server %s as %s", server.id, detected_type)
+    stage('panel_metadata')
+    if server.panel_type in (None, '', 'auto') and detected_type not in (None, '', 'auto'):
+        current = db.session.get(Server, server.id)
+        if current and current.host == server.host and persist_detected_panel_type(current, detected_type):
+            server.panel_type = detected_type
+            app.logger.info("Detected panel type for server %s as %s", server.id, detected_type)
+        db.session.rollback()
 
     if not isinstance(inbounds, list):
         inbounds = []
     is_normalized = server_is_v3(server, session_obj)
     processed, stats = process_inbounds(inbounds, server, admin_user, '*', {}, online_index=online_index)
+    stage('normalize')
 
     # Mutation fence: a verified EVE write may still be propagating through the panel's
     # aggregate view. The guard rewrites those counters (and nothing else) before the
@@ -1940,7 +1993,7 @@ def _fetch_and_update_server_data_inner(server_id: int):
                     "xray_core": status_payload.get('xray_core'),
                     "online_count": status_payload.get('online_count'),
                     "panel_status_error": status_error if status_error else None,
-                    "panel_status_checked_at": datetime.utcnow().isoformat()
+                    "panel_status_checked_at": checked_at
                 })
                 updated = True
                 break
@@ -1958,7 +2011,7 @@ def _fetch_and_update_server_data_inner(server_id: int):
                 "xray_core": status_payload.get('xray_core'),
                 "online_count": status_payload.get('online_count'),
                 "panel_status_error": status_error if status_error else None,
-                "panel_status_checked_at": datetime.utcnow().isoformat()
+                "panel_status_checked_at": checked_at
             })
         GLOBAL_SERVER_DATA['servers_status'] = statuses
 
@@ -1987,6 +2040,10 @@ def _fetch_and_update_server_data_inner(server_id: int):
 
     memory_probe.record(probe_cycle, 'after_snapshot_commit', counts=probe_counts)
 
+    stage('snapshot')
+    refresh_policy.sync_event('sync.server.stages', server_id=server.id,
+                              source='traffic_snapshot' if delta is not None else 'rest',
+                              total_ms=round((time.perf_counter() - started) * 1000, 1), **timings)
     return {
         'server_id': int(server.id),
         'block': new_block,

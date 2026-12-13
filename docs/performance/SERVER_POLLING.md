@@ -1,5 +1,29 @@
 # Per-server adaptive polling
 
+## Rollout order for live sync
+
+1. Set `EVE_XUI_WS_SERVERS` to one verified Eve server ID in both web and
+   background processes. Compare the age of its online sample with the REST
+   baseline. Keep REST for expired or unavailable samples.
+2. Use `EVE_TRAFFIC_SNAPSHOT_SHADOW_SERVERS` to compare counters, online
+   membership and payload size on a supported panel. After checking parity, set
+   `EVE_TRAFFIC_SNAPSHOT_FAST_SERVERS` in the background process for that panel.
+   The fast path needs a matching full snapshot before it can use a revision.
+   It revalidates against a full read after 30 seconds, and falls back on schema,
+   service terms, structure, or membership discrepancies. WebSocket structure
+   notifications invalidate the baseline. Audit the canary while it runs.
+3. Compare `sync.server.stages`, `sync.server.redis_publish`, and
+   `sync.server.sms_ledger` with the scheduler queue-delay metric. Stage logs
+   identify configuration reads, inbound fetch, online, status, metadata,
+   normalization, publication and lifecycle bookkeeping without recording
+   client identifiers.
+4. Enable the independent SSE process as documented in [SSE](SSE.md). Measure
+   browser freshness after a real panel-side change, including a reconnect.
+
+Unset the fast-path server IDs to return to full REST reads. Keep foreground
+read limits separate from reconciliation and collect measurements on the
+same panel before and after each rollout step.
+
 ## Optional 3x-ui WebSocket telemetry
 
 Set `EVE_XUI_WS_SERVERS` to a comma-separated list of Eve server IDs (up to 32) in

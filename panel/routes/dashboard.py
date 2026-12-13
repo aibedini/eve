@@ -6,7 +6,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from flask import Blueprint, Response, jsonify, make_response, request, session, stream_with_context
+from flask import Blueprint, Response, jsonify, make_response, redirect, request, session, stream_with_context
 
 from panel.core import client_events, refresh_policy, snapshot_delta
 from panel.extensions import db, limiter
@@ -162,6 +162,21 @@ def api_refresh_stream():
 
     if not sse_enabled():
         return jsonify({'success': False, 'error': 'Live updates are disabled'}), 404
+    if _env_flag('EVE_ASYNC_LIVE'):
+        from panel.core.redis_client import get_redis
+        from panel.live_stream import STREAM_PATH, issue_ticket
+
+        client = get_redis()
+        if client is not None:
+            try:
+                ticket = issue_ticket(client, _request_since())
+                refresh_policy.note_watched_servers(request.args.get('servers') or request.args.get('server_ids'))
+                result = redirect(f'{STREAM_PATH}?ticket={ticket}', code=307)
+                result.headers['Cache-Control'] = 'no-store'
+                result.headers['Referrer-Policy'] = 'no-referrer'
+                return result
+            except Exception:
+                pass
 
     limits = sse_limits()
     if not _try_acquire_stream_slot(limits['max_streams']):

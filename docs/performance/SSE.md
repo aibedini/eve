@@ -1,5 +1,39 @@
 # Live updates over server-sent events
 
+## Optional independent stream process
+
+Start the ASGI application `panel.live_stream:application` with Uvicorn in a
+separate process, on localhost port 5101, with the same `REDIS_URL` as Eve.
+This uses Redis 6.2 or later and requires installing Uvicorn in the stream
+process environment. One instance supports up to 256 streams and checks the
+shared snapshot revision four times a second regardless of the number of streams.
+
+```sh
+python -m uvicorn panel.live_stream:application --host 127.0.0.1 --port 5101 --no-access-log
+```
+
+Add this exact location in the Eve HTTPS virtual host. Health-check the route
+before enabling the flags. A request without a ticket should return 403 when
+the relay is ready.
+
+```nginx
+location = /eve-live/stream {
+    access_log off;
+    proxy_pass http://127.0.0.1:5101;
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_read_timeout 135s;
+}
+```
+
+Set `EVE_SSE_ENABLED=1` and `EVE_ASYNC_LIVE=1` in the Eve web process and restart
+that process. The Eve route checks the session and issues a single-use ticket
+valid for 15 seconds. The relay emits snapshot revisions. The dashboard fetches
+authorized changes using its last applied revision, and falls back to the
+normal full snapshot when revision history has expired. If the relay is
+unavailable, the dashboard polls the existing cache endpoint. Turning off
+`EVE_ASYNC_LIVE` restores the Flask stream.
+
 ## Why
 
 Phase 11 made a dashboard poll cheap (7.2 ms / 140 B when nothing changed, see
