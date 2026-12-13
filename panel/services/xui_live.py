@@ -12,7 +12,9 @@ import time
 import requests
 
 from panel.adapters.xui import extract_base_and_webpath, get_xui_cookie_session
+from panel.core import refresh_policy
 from panel.core.redis_client import get_redis
+from panel.services import xui_live_details
 
 
 STATUS_TTL = 8
@@ -121,34 +123,63 @@ def _consume(socket, server_id, stop):
     status = None
     status_at = time.monotonic()
     published_at = -math.inf
+    details = xui_live_details.LiveDetails(server_id)
     while not stop.is_set():
-        remaining = STATUS_TTL - (time.monotonic() - status_at)
+        now = time.monotonic()
+        remaining = STATUS_TTL - (now - status_at)
         if remaining <= 0:
             return
+        if details.pending_wake and now - details.previous_wake >= 15:
+            refresh_policy.note_server_activity(server_id, share=False, reason='3x-ui websocket')
+            refresh_policy.wake()
+            details.previous_wake = now
+            details.pending_wake = False
         try:
             raw = socket.recv(timeout=min(1, remaining))
             message = json.loads(raw)
         except (TimeoutError, ValueError, RecursionError):
             continue
-        if not isinstance(message, dict) or not isinstance(message.get('payload'), dict):
+        if not isinstance(message, dict):
             continue
-        payload = message['payload']
+        payload = message.get('payload')
+        kind = message.get('type')
         now = time.monotonic()
         if stop.is_set():
             return
-        if message.get('type') == 'status':
+        wall = time.time()
+        if kind == 'status' and isinstance(payload, dict):
             candidate = _read_status(payload)
             if any(value is not None for value in candidate.values()):
                 status = candidate
                 status_at = now
-        elif message.get('type') == 'traffic':
+                health = xui_live_details.machine(payload)
+                details.put('machine', health, wall)
+                details.xray_state(status['xray_state'], health.get('xray_error'), wall)
+        elif kind == 'traffic' and isinstance(payload, dict):
             emails = _online_emails(payload)
             if emails is not None:
                 _online[server_id] = (now, emails)
-        elif message.get('type') == 'xray_state' and status is not None:
+            details.traffic(payload, emails, wall)
+        elif kind == 'xray_state' and isinstance(payload, dict):
             state = _xray_state(payload)
-            if state:
+            details.xray_state(state, payload.get('errorMsg'), wall)
+            if state and status is not None:
                 status['xray_state'] = state
+        elif kind == 'client_stats' and isinstance(payload, dict):
+            details.client_stats(payload, wall)
+        elif kind == 'nodes' and isinstance(payload, list):
+            details.nodes(payload, wall)
+        elif kind == 'outbounds' and isinstance(payload, list):
+            details.put('outbounds', details.traffic_rows(payload), wall)
+            details.route_counters('outbound', payload, wall)
+        elif kind == 'inbounds' and isinstance(payload, list):
+            details.pending_wake = True
+        elif kind == 'invalidate' and isinstance(payload, dict) and payload.get('type') in ('inbounds', 'clients'):
+            details.pending_wake = True
+        elif kind == 'notification' and isinstance(payload, dict):
+            details.put('notification', {'title': xui_live_details._label(payload.get('title')),
+                        'message': xui_live_details._label(payload.get('message'), 240)}, wall)
+        details.publish(now)
         if status is not None and now - published_at >= 2:
             _publish(server_id, status, status_at, now)
             published_at = now
@@ -217,6 +248,7 @@ def _run_connection(app, server_id, config, stop):
         app.logger.debug('3x-ui telemetry stopped for server %d (%s)', server_id, type(exc).__name__)
     finally:
         _online.pop(server_id, None)
+        xui_live_details.disconnect(server_id)
         redis = get_redis()
         if redis is not None:
             try:
@@ -235,6 +267,7 @@ def run_xui_live():
     while ids:
         try:
             with app.app_context():
+                xui_live_details.drain_health_events()
                 rows = Server.query.filter(Server.id.in_(ids), Server.enabled.is_(True)).all()
                 eligible = {
                     row.id: (row.host, row.username, row.password, row.panel_type, bool(row.allow_insecure))

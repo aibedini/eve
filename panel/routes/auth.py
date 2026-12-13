@@ -159,7 +159,10 @@ def _establish_session(admin, *, mfa_verified: bool, commit: bool = True) -> str
     )
     if mfa_verified:
         mark_step_up(_row)
+    workspace = session.get('telegram_workspace_destination')
     session.clear()
+    if workspace:
+        session['telegram_workspace_destination'] = workspace
     session.permanent = False  # the registry row, not the cookie age, is authoritative
     session[SESSION_TOKEN_KEY] = token
     session['admin_id'] = admin.id

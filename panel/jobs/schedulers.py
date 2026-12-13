@@ -2828,6 +2828,8 @@ def ensure_background_threads_started():
 
     # Singleton: only one worker runs health watchdog (DB logs, notifications)
     _start_worker('health_watchdog', health_watchdog, singleton=True)
+    from panel.services.xui_recovery import worker as xui_recovery_worker
+    _start_worker('xui_recovery', xui_recovery_worker, singleton=True)
 
     # Operator-triggered, one-shot allocator diagnostic (panel/core/alloc_probe.py). It does
     # nothing at all unless an operator requests a probe through Redis, runs it exactly once,

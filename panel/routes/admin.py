@@ -1,6 +1,7 @@
 """Admin, server, and reseller management API routes (extracted from app.py)."""
 import io
 import json
+import time
 import re
 from datetime import datetime
 
@@ -972,6 +973,40 @@ def server_client_page(server_id):
         return jsonify(error='Invalid page or search'), 400
     result = read_client_page(server, page, search)
     response = jsonify(result or {'source': 'unavailable', 'items': []})
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@bp.route('/api/servers/<int:server_id>/live-details')
+@limiter.limit('60 per minute')
+@superadmin_required
+def server_live_details(server_id):
+    from panel.services import server_network, xui_live, xui_live_details, xui_traffic_view
+
+    server = db.session.get(Server, server_id)
+    if server is None or not server.enabled or server.hidden:
+        return jsonify(error='Server unavailable'), 404
+    configured = server_id in xui_live.configured_servers()
+    data = xui_live_details.read(server_id) if configured else {}
+    worker = xui_live.worker_state(server_id)
+    now = time.time()
+    titles = {'machine': 25, 'nodes': 90, 'outbounds': 30, 'traffic_deltas': 30,
+              'online_by_node': 30, 'active_inbounds': 30, 'notification': 60}
+    parts = {
+        key: dict(part, source='websocket' if worker == 'streaming'
+                  and xui_live_details.recent(part.get('at'), ttl, now) else 'snapshot')
+        for key, ttl in titles.items()
+        if (part := data.get('parts', {}).get(key))
+        and xui_live_details.recent(part.get('at'), xui_live_details.STALE_SECONDS, now)
+    }
+    if parts.get('machine', {}).get('source') != 'websocket':
+        stamp, machine = server_network.cached_machine(server_id)
+        if machine and xui_live_details.recent(stamp, 60, time.time()):
+            parts['machine'] = {'source': 'rest', 'at': stamp, 'rows': machine}
+    incidents = [event for event in data.get('incidents', []) if xui_live_details.recent(event.get('at'), 86400, now)]
+    live_rates = data.get('parts', {}).get('rates', {}).get('rows') if worker == 'streaming' else None
+    traffic = xui_traffic_view.view(server_id, current_app._get_current_object(), live_rates)
+    response = jsonify(parts=parts, incidents=incidents, worker=worker, **traffic)
     response.headers['Cache-Control'] = 'no-store'
     return response
 

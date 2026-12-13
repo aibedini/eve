@@ -422,6 +422,20 @@
             </div>
 
         <div id="telegram-subtab-backup" class="telegram-subpane" role="tabpanel">
+            {% if is_superadmin %}
+            <details class="panel-card xui-recovery" id="xui-recovery">
+                <summary>{{ 'بازیابی خودکار پنل‌های X-UI' if panel_lang == 'fa' else 'Automatic X-UI recovery' }}</summary>
+                <p class="field-note">{{ 'ابتدا حالت آزمایشی را بررسی کنید. حالت ری‌استارت می‌تواند اتصال مدیریت پنل را موقتاً قطع کند.' if panel_lang == 'fa' else 'Review observation mode first. Restart mode can briefly interrupt access to the panel.' }}</p>
+                <div id="xui-recovery-rules" class="xui-recovery-rules"></div>
+                <p class="field-note" id="xui-recovery-feedback" role="status"></p>
+                <div class="xui-recovery-actions">
+                    <button type="button" class="btn btn-outline" id="xui-recovery-add" disabled>{{ 'افزودن قاعده' if panel_lang == 'fa' else 'Add rule' }}</button>
+                    <button type="button" class="btn btn-primary" id="xui-recovery-save" disabled>{{ _('Save') }}</button>
+                    <button type="button" class="btn btn-outline" id="xui-recovery-refresh">{{ _('Refresh') }}</button>
+                </div>
+            </details>
+            <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='xui-recovery-settings.js') }}" defer></script>
+            {% endif %}
             <div class="panel-card" style="margin-bottom: 24px;">
                 <div class="panel-card-header">
                     <div class="header-content">
@@ -4166,6 +4180,13 @@
     });
 
     function activateSettingsHash() {
+        if (window.location.hash === '#tab-xui-recovery') {
+            switchTab('telegram', null, false);
+            switchTelegramTab('backup');
+            const recovery = document.getElementById('xui-recovery');
+            if (recovery) recovery.open = true;
+            return;
+        }
         const requested = window.location.hash.startsWith('#tab-')
             ? window.location.hash.slice(5)
             : 'overview';

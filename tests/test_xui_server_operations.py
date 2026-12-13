@@ -1,0 +1,97 @@
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from panel.services import xui_recovery as recovery, xui_traffic_view as traffic
+
+
+def policy(**changes):
+    return {
+        'server_id': 9, 'mode': 'observe', 'join': 'all', 'duration': 30, 'cooldown': 900,
+        'notify': 'none', 'chat_id': '', 'conditions': [{'metric': 'memory_percent', 'value': 90}], **changes,
+    }
+
+
+class RecoveryTests(unittest.TestCase):
+    def test_sustained_and_resets_after_gap_or_missing_metrics(self):
+        rule = policy()
+        state = {}
+        for stamp in (100, 110, 120):
+            state, triggered = recovery.evaluate(rule, state, (stamp, 'websocket', {'memory_percent': 95}))
+            self.assertFalse(triggered)
+        state, triggered = recovery.evaluate(rule, state, (130, 'rest', {'memory_percent': 95}))
+        self.assertTrue(triggered)
+        self.assertFalse(recovery.evaluate(rule, state, (130, 'rest', {'memory_percent': 95}))[1])
+        gap, triggered = recovery.evaluate(rule, state, (160, 'rest', {'memory_percent': 95}))
+        self.assertEqual((gap['since'], triggered), (160, False))
+        self.assertEqual(recovery.evaluate(rule, gap, None), ({'state': 'no_data'}, False))
+
+    def test_network_alone_only_allowed_in_observation_mode(self):
+        low = {'metric': 'network_kbps', 'value': 12}
+        high = {'metric': 'memory_percent', 'value': 90}
+        recovery.normalize_rules([policy(conditions=[low])], {9})
+        with self.assertRaisesRegex(ValueError, 'network_requires_confirmation'):
+            recovery.normalize_rules([policy(mode='restart', conditions=[low])], {9})
+        with self.assertRaisesRegex(ValueError, 'network_requires_confirmation'):
+            recovery.normalize_rules([policy(mode='restart', join='any', conditions=[low, high])], {9})
+        recovery.normalize_rules([policy(mode='restart', conditions=[low, high])], {9})
+
+    def test_restart_uses_panel_endpoint_once_with_no_redirects(self):
+        response = Mock(status_code=200)
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock(return_value=False)
+        response.iter_content.return_value = iter([b'{"success":true}'])
+        session = Mock()
+        session.post.return_value = response
+        server = SimpleNamespace(host='https://panel.test:443/prefix')
+        with patch.object(recovery, 'get_xui_session', return_value=(session, None)):
+            self.assertEqual(recovery._restart(server), 'acknowledged')
+        self.assertEqual(session.post.call_args.args[0], server.host + '/panel/api/setting/restartPanel')
+        self.assertFalse(session.post.call_args.kwargs['allow_redirects'])
+        session.post.assert_called_once()
+
+    def test_fresh_websocket_with_missing_rule_metric_uses_rest(self):
+        redis = Mock()
+        redis.get.return_value = b'{"sampled_at": 100, "cpu_percent": 98}'
+        server = SimpleNamespace(id=9, host='https://panel.test', panel_type='sanaei')
+        with (patch.object(recovery, 'get_redis', return_value=redis),
+              patch.object(recovery.xui_live, 'configured_servers', return_value={9}),
+              patch.object(recovery, 'get_xui_session', return_value=(Mock(), None)),
+              patch.object(recovery, 'fetch_server_status',
+                           return_value=({'memory_percent': 92}, None, None))):
+            _, source, metrics = recovery._sample(server, 101, policy()['conditions'])
+        self.assertEqual((source, metrics['memory_percent']), ('rest', 92))
+
+
+class RouteTrafficTests(unittest.TestCase):
+    def test_counter_rates_shares_weighted_average_and_reset(self):
+        rate = traffic.RouteRates()
+        rate.sample('outbound', {'one': (100, 100, 'one'), 'two': (100, 100, 'two')}, 100, 'rest')
+        rate.sample('outbound', {'one': (200, 200, 'one'), 'two': (200, 200, 'two')}, 110, 'rest')
+        rate.sample('outbound', {'one': (500, 500, 'one'), 'two': (300, 300, 'two')}, 130, 'rest')
+        rows = {row['tag']: row for row in rate.views['outbound']['rows']}
+        self.assertEqual((rows['one']['up_bps'], rows['one']['share']), (120, 75))
+        self.assertAlmostEqual(rows['one']['avg_up_bps'], 400 * 8 / 30)
+        rate.sample('outbound', {'one': (1, 1, 'one'), 'two': (300, 300, 'two')}, 140, 'rest')
+        rows = {row['tag']: row for row in rate.views['outbound']['rows']}
+        self.assertNotIn('up_bps', rows['one'])
+        self.assertEqual(rows['two']['up_bps'], 0)
+        rate.sample('outbound', {'one': (101, 101, 'one'), 'two': (300, 300, 'two')}, 150, 'rest')
+        rows = {row['tag']: row for row in rate.views['outbound']['rows']}
+        self.assertEqual(rows['one']['avg_seconds'], 10)
+
+    def test_balancer_output_omits_config_credentials(self):
+        config = {'xraySetting': '{"routing":{"balancers":[{"tag":"edge","selector":["de-"]}]},'
+                                 '"outbounds":[{"tag":"de-one","settings":{"password":"secret"}}]}'}
+        with patch.object(traffic, '_api', side_effect=[config, {'edge': {'override': {'target': 'de-one'}}}]):
+            result = traffic._balancers(object(), 'https://panel.test')
+        self.assertEqual(result[0]['members'], ['de-one'])
+        self.assertEqual(result[0]['override'], 'de-one')
+        self.assertNotIn('secret', str(result))
+
+    def test_v312_balancer_status(self):
+        values = {'edge': {'tag': 'edge', 'running': True, 'override': 'de-one', 'selected': ['de-two']}}
+        self.assertEqual(traffic._balancer_state(values, 'edge'),
+                         {'available': True, 'override': 'de-one', 'preferred': ['de-two']})
+        values['edge']['running'] = False
+        self.assertFalse(traffic._balancer_state(values, 'edge')['available'])

@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch, Mock
 
@@ -144,7 +145,7 @@ class NetworkRatesTests(unittest.TestCase):
                 self.assertEqual(result['network_down_bps'], 0)
 
     def test_viewers_share_sample_and_failure_does_not_turn_into_zero(self):
-        with patch.object(network, '_read_server', return_value=(50, 70, None)) as read:
+        with patch.object(network, '_read_server', return_value=(50, 70, None, None)) as read:
             with patch.object(network.time, 'time', return_value=100):
                 first = network._sample(1, None)
                 self.assertEqual(network._sample(1, None), first)
@@ -199,7 +200,7 @@ class NetworkRatesTests(unittest.TestCase):
         self.assertNotIn(1, network._inflight)
 
     def test_missing_netio_is_unavailable_not_a_live_zero(self):
-        with patch.object(network, '_read_server', return_value=(None, None, 'unsupported')):
+        with patch.object(network, '_read_server', return_value=(None, None, 'unsupported', None)):
             with patch.object(network.time, 'time', return_value=100):
                 network._sample(1, None)
                 result = network.collect_network([1], None)
@@ -228,6 +229,34 @@ class NetworkAccessTests(unittest.TestCase):
             response = self.app.test_client().get('/api/servers/network')
             self.assertIn(response.status_code, (302, 401))
             collect.assert_not_called()
+
+    def test_expanded_details_use_rest_machine_and_label_socket_data_stale(self):
+        from panel.extensions import db
+        from panel.models import Admin, Server
+
+        admin = Admin(username='details-access-test', password_hash='x', role='superadmin', is_superadmin=True)
+        server = Server(name='details', host='https://example.test', username='operator', password='')
+        db.session.add_all([admin, server])
+        db.session.commit()
+        path = f'/api/servers/{server.id}/live-details'
+        client = self.app.test_client()
+        self.assertEqual(client.get(path).status_code, 401)
+        with client.session_transaction() as browser:
+            browser['admin_id'] = admin.id
+        stamp = time.time() - 1
+        live = {'parts': {'machine': {'at': stamp, 'rows': {'disk_percent': 10}},
+                          'nodes': {'at': stamp, 'rows': [{'name': 'edge'}]}}}
+        with patch.object(xui_live, 'configured_servers', return_value={server.id}), \
+             patch.object(xui_live, 'worker_state', return_value='waiting'), \
+             patch.object(xui_live.xui_live_details, 'read', return_value=live), \
+             patch.object(network, 'cached_machine', return_value=(stamp, {'disk_percent': 20})), \
+             patch('panel.services.xui_traffic_view.view', return_value={'traffic': {}}):
+            response = client.get(path)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        parts = response.get_json()['parts']
+        self.assertEqual(parts['machine'], {'source': 'rest', 'at': stamp, 'rows': {'disk_percent': 20}})
+        self.assertEqual(parts['nodes']['source'], 'snapshot')
 
     def test_only_accessible_enabled_visible_servers_are_collected(self):
         from panel.extensions import db

@@ -2054,6 +2054,8 @@ def _normalize_server_status_payload(payload: dict) -> dict:
     """
     if not isinstance(payload, dict):
         return {}
+    from panel.services.xui_live import _read_status
+    from panel.services.xui_live_details import machine
 
     xray_info = payload.get('xray') if isinstance(payload.get('xray'), dict) else {}
 
@@ -2093,9 +2095,13 @@ def _normalize_server_status_payload(payload: dict) -> dict:
         except OverflowError:
             return None
 
+    live_fields = _read_status(payload)
     return {
         'network_up_bps': rate('up'),
         'network_down_bps': rate('down'),
+        'machine': machine(payload),
+        'cpu_percent': live_fields['cpu_percent'],
+        'memory_percent': live_fields['memory_percent'],
         'xui_version': xui_version,
         'xray_version': xray_version,
         'xray_state': xray_state,

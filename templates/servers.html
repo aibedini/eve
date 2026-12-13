@@ -130,6 +130,7 @@
 {% block scripts %}
 
 <script src="{{ url_for('static', filename='server-network.js') }}" nonce="{{ csp_nonce }}"></script>
+<script src="{{ url_for('static', filename='server-live-details.js') }}" nonce="{{ csp_nonce }}"></script>
 <script nonce="{{ csp_nonce }}">window.EVE_I18N = {{ i18n_catalog('servers')|tojson }};</script>
 <script nonce="{{ csp_nonce }}">
     const IS_SUPERADMIN = {{ 'true' if is_superadmin else 'false' }};
@@ -352,6 +353,7 @@
             card.appendChild(network);
         if (IS_SUPERADMIN && server.enabled && !isHidden) {
             card.appendChild(apiDiagnostics(server.id, createBadge));
+            card.appendChild(EveServerLiveDetails.create(server.id));
             card.appendChild(clientDirectory(server.id));
         }
             card.appendChild(actions);
@@ -794,9 +796,23 @@
                     const row = document.createElement('li');
                     const email = document.createElement('bdi');
                     email.textContent = account.email;
-                    const state = document.createElement('span');
-                    state.textContent = account.enabled ? tr('Enabled', 'فعال') : tr('Disabled', 'غیرفعال');
-                    row.append(email, state);
+                    const meta = document.createElement('span');
+                    meta.className = 'server-client-row-meta';
+                    const status = account.enabled ? tr('Enabled', 'فعال') : tr('Disabled', 'غیرفعال');
+                    const strings = [status];
+                    if (account.online === true) strings.push(account.activity_source === 'websocket' ?
+                        tr('Online', 'آنلاین') : tr('Online in last snapshot', 'آنلاین در آخرین داده'));
+                    else if (account.online === false) strings.push(tr('Offline', 'آفلاین'));
+                    if (account.last_online_ms) strings.push(
+                        tr('Last seen ', 'آخرین فعالیت ') + new Date(account.last_online_ms).toLocaleString(fa ? 'fa-IR' : 'en'),
+                    );
+                    if (Number.isFinite(account.upload_bytes) && Number.isFinite(account.download_bytes)) {
+                        strings.push(EveServerLiveDetails.bytes(account.upload_bytes + account.download_bytes) +
+                            (account.usage_source === 'websocket' ? ' · WS' : account.usage_source === 'rest' ? ' · REST' :
+                                tr(' · Last snapshot', ' · آخرین داده')));
+                    }
+                    meta.textContent = strings.join(' · ');
+                    row.append(email, meta);
                     list.append(row);
                 }
             } catch {

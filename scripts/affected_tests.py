@@ -36,6 +36,22 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 #: path prefix -> (tier-1 modules, tier-2 extra modules). Longest prefix wins, so a more
 #: specific mapping can refine a broad one.
 MAPPING = (
+    ('telegram_bot_worker.py', (
+        ['tests.test_telegram_workspace', 'tests.test_telegram_rotate'],
+        ['tests.test_telegram_reseller_scoping', 'tests.test_telegram_reseller_bots'],
+    )),
+    ('panel/services/telegram_workspace.py', (
+        ['tests.test_telegram_workspace'], ['tests.test_support_workspace'],
+    )),
+    ('panel/services/telegram_recovery.py', (
+        ['tests.test_telegram_workspace'], ['tests.test_xui_server_operations'],
+    )),
+    ('panel/services/xui_recovery.py', (
+        ['tests.test_xui_server_operations'], ['tests.test_worker_inventory'],
+    )),
+    ('panel/services/xui_traffic_view.py', (
+        ['tests.test_xui_server_operations'], ['tests.test_server_network'],
+    )),
     ('panel/routes/support.py', (
         ['tests.test_support_workspace'], ['tests.test_ui_design_system', 'tests.test_telegram_rotate'],
     )),
@@ -62,6 +78,12 @@ MAPPING = (
     )),
     ('panel/services/xui_api_report.py', (
         ['tests.test_xui_api_report'], ['tests.test_certificate_monitor'],
+    )),
+    ('panel/services/xui_live_details.py', (
+        ['tests.test_xui_live_details', 'tests.test_server_network'], ['tests.test_xui_api_report'],
+    )),
+    ('static/server-live-details.js', (
+        ['tests.test_ui_design_system'], ['tests.test_i18n_pages'],
     )),
     ('static/server-network.js', (
         ['tests.test_server_network'], ['tests.test_ui_design_system'],

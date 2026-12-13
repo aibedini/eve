@@ -37,6 +37,24 @@ as its reference and never publishes snapshot counters as authoritative.
 The per-server client browser uses 25-row pages and labels the cached Eve
 snapshot if the upstream paged API is unavailable.
 
+Open **Live server details** on an enabled server to see machine health, node
+health, active inbounds, outbound counters and Xray interruption/recovery
+events. Traffic deltas are labelled as bytes per sample. Eve does not infer
+rates from frames without a sampling interval. Separate, bounded Redis
+projections keep those details and account identifiers out of the main
+dashboard response. The browser reads them only while the panel is open.
+Live account counters are display-only. Eve's snapshot and quota logic
+continue to use the established refresh pipeline.
+
+Inbound and client invalidations request a refresh for their own server,
+coalesced to one scheduler wake per 15 seconds per connection. If the stream
+stalls, the scheduler keeps polling via REST, the detail view uses cached REST
+machine status where available, and other readings are marked last known for
+up to five minutes. The incident list is bounded to 20 events in the last day.
+One health-log entry is queued at the start of each confirmed Xray outage and
+another when Xray recovers. Receiving no WebSocket packets alone does not open
+an Xray incident.
+
 ## Problem
 
 The adaptive cadence in `docs/performance/ADAPTIVE_REFRESH.md` decides **how often the

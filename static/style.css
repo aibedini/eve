@@ -4992,6 +4992,30 @@ html[data-theme="light"] .server-icon {
 .server-card .server-client-controls input { inline-size: 100%; min-inline-size: 0; }
 .server-card .server-api-diagnostics bdi { overflow-wrap: anywhere; }
 .server-card .server-client-directory ul { max-block-size: 18rem; overflow-y: auto; }
+.server-card .server-client-row-meta { color: var(--text-secondary); text-align: end; overflow-wrap: anywhere; }
+.server-card .server-live-details h3 { color: var(--text-primary); margin: 12px 0 2px; font-size: .8rem; }
+.server-card .server-live-details ul { max-block-size: 14rem; overflow-y: auto; }
+@media (max-width: 600px) {
+    .server-card .server-live-details ul { max-block-size: 19rem; }
+}
+.server-card .server-client-directory li > bdi,
+.server-card .server-live-details li > bdi { flex: 0 0 42%; min-inline-size: 0; }
+.server-card .server-live-details li > span { text-align: end; overflow-wrap: anywhere; white-space: pre-line; }
+.xui-recovery { margin-block-end: 16px; }
+.xui-recovery summary { cursor: pointer; font-weight: 600; color: var(--text-primary); }
+.xui-recovery-rules { display: grid; gap: 12px; margin-block: 12px; }
+.xui-recovery-rule { min-inline-size: 0; padding: 12px; border: 1px solid var(--border-color); border-radius: 12px; }
+.xui-recovery-rule legend { padding-inline: 8px; color: var(--text-primary); }
+.xui-recovery-grid, .xui-recovery-condition { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.xui-recovery-conditions { display: grid; gap: 8px; margin-block: 12px; }
+.xui-recovery-condition { align-items: end; }
+.xui-recovery-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 768px) {
+    .xui-recovery-grid, .xui-recovery-condition { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 444px) {
+    .xui-recovery-grid, .xui-recovery-condition { grid-template-columns: minmax(0, 1fr); }
+}
 .server-card .server-api-diagnostics li {
     display: flex;
     align-items: center;

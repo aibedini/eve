@@ -1,0 +1,354 @@
+"""Superadmin-configured, sustained-condition recovery for a single X-UI panel."""
+
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import requests
+from sqlalchemy.exc import IntegrityError
+
+from panel.adapters.xui import extract_base_and_webpath, fetch_server_status, get_xui_session
+from panel.core.redis_client import get_redis
+from panel.extensions import db
+from panel.models import Admin, Server, SystemSetting
+from panel.services import xui_live
+
+RULES_KEY = 'xui_recovery_rules'
+STATE_PREFIX = 'xui_recovery_state:'
+METRICS = {
+    'cpu_percent': ('gte', 0, 100),
+    'memory_percent': ('gte', 0, 100),
+    'network_kbps': ('lte', 0, 1_000_000),
+    'xray_down': ('gte', 1, 1),
+}
+SAMPLE_SECONDS = 10
+MAX_GAP = 25
+
+
+def _setting(key, fallback):
+    row = db.session.get(SystemSetting, key)
+    return _decode(row.value if row else None, fallback)
+
+
+def _decode(value, fallback):
+    try:
+        result = json.loads(value) if value is not None else fallback
+        return result if isinstance(result, type(fallback)) else fallback
+    except (ValueError, TypeError):
+        return fallback
+
+
+def rules():
+    return _setting(RULES_KEY, [])
+
+
+def server_state(server_id):
+    return _setting(STATE_PREFIX + str(server_id), {})
+
+
+def normalize_rules(data, server_ids):
+    if not isinstance(data, list) or len(data) > 32:
+        raise ValueError('invalid_rules')
+    result = []
+    seen = set()
+    for rule in data:
+        if not isinstance(rule, dict):
+            raise ValueError('invalid_rule')
+        sid = rule.get('server_id')
+        mode, join = rule.get('mode'), rule.get('join')
+        duration, cooldown = rule.get('duration'), rule.get('cooldown')
+        notify, custom = rule.get('notify'), str(rule.get('chat_id') or '').strip()
+        conditions = rule.get('conditions')
+        if (type(sid) is not int or sid not in server_ids or sid in seen
+                or mode not in ('off', 'observe', 'restart') or join not in ('all', 'any')
+                or type(duration) is not int or not 30 <= duration <= 3600
+                or type(cooldown) is not int or not 900 <= cooldown <= 86400
+                or notify not in ('none', 'backup', 'admins', 'custom')
+                or (notify == 'custom' and not _valid_chat(custom))
+                or not isinstance(conditions, list) or not 1 <= len(conditions) <= len(METRICS)):
+            raise ValueError('invalid_rule')
+        checks = {}
+        for condition in conditions:
+            if not isinstance(condition, dict):
+                raise ValueError('invalid_condition')
+            metric, value = condition.get('metric'), condition.get('value')
+            if not isinstance(metric, str) or metric not in METRICS or metric in checks:
+                raise ValueError('invalid_condition')
+            _, low, high = METRICS[metric]
+            if type(value) not in (int, float) or not low <= value <= high:
+                raise ValueError('invalid_condition')
+            checks[metric] = value
+        if mode == 'restart' and 'network_kbps' in checks and (join == 'any' or len(checks) == 1):
+            raise ValueError('network_requires_confirmation')
+        seen.add(sid)
+        result.append({'server_id': sid, 'mode': mode, 'join': join, 'duration': duration,
+                       'cooldown': cooldown, 'notify': notify, 'chat_id': custom if notify == 'custom' else '',
+                       'conditions': [{'metric': key, 'value': value} for key, value in checks.items()]})
+    return result
+
+
+def _valid_chat(value):
+    try:
+        number = int(value)
+        return str(number) == value and 0 < abs(number) < 2**63
+    except (ValueError, TypeError):
+        return False
+
+
+def _metrics(status):
+    up, down = status.get('upload_bps'), status.get('download_bps')
+    xray = status.get('xray_state')
+    return {'cpu_percent': status.get('cpu_percent'), 'memory_percent': status.get('memory_percent'),
+            'network_kbps': round((up + down) * 8 / 1000, 2) if up is not None and down is not None else None,
+            'xray_down': int(xray in ('error', 'stopped', 'stop')) if xray in ('running', 'error', 'stopped', 'stop') else None}
+
+
+def _sample(server, now, conditions):
+    live = None
+    redis = get_redis()
+    if redis is not None and server.id in xui_live.configured_servers():
+        try:
+            value = json.loads(redis.get(xui_live.cache_key(server.id)) or b'{}')
+            stamp = value.get('sampled_at')
+            if type(stamp) in (float, int) and 0 <= now - stamp <= xui_live.STATUS_TTL:
+                live = stamp, 'websocket', _metrics(value)
+                if all(live[2].get(check['metric']) is not None for check in conditions):
+                    return live
+        except Exception:
+            pass
+    session, error = get_xui_session(server)
+    if session is not None and not error:
+        status, error, _ = fetch_server_status(session, server.host, server.panel_type)
+        if not error and status:
+            sample = dict(status, upload_bps=status.get('network_up_bps'), download_bps=status.get('network_down_bps'))
+            metrics = _metrics(sample)
+            if live is None or all(metrics.get(check['metric']) is not None for check in conditions):
+                return time.time(), 'rest', metrics
+    return live
+
+
+def evaluate(rule, previous, sample):
+    if sample is None:
+        return {'state': 'no_data'}, False
+    stamp, source, values = sample
+    matches = []
+    for condition in rule['conditions']:
+        key, expected = condition['metric'], condition['value']
+        actual = values.get(key)
+        if actual is None:
+            matches.append(None)
+        elif METRICS[key][0] == 'gte':
+            matches.append(actual >= expected)
+        else:
+            matches.append(actual <= expected)
+    met = all(match is True for match in matches) if rule['join'] == 'all' else True in matches
+    state = {'state': 'monitoring', 'sampled_at': stamp, 'source': source, 'values': values}
+    if not met:
+        state['state'] = 'insufficient_metrics' if None in matches else 'monitoring'
+        return state, False
+    last_stamp = previous.get('sampled_at', 0)
+    if stamp <= last_stamp:
+        return previous, False
+    since = (previous.get('since') or stamp) if 0 < stamp - last_stamp <= MAX_GAP else stamp
+    state.update(state='holding', since=since)
+    return state, stamp - since >= rule['duration']
+
+
+def _reserve(server_id, rule, stamp):
+    key = STATE_PREFIX + str(server_id)
+    row = db.session.get(SystemSetting, key, populate_existing=True)
+    old = row.value if row else None
+    previous = _decode(old, {})
+    if stamp - previous.get('attempted_at', 0) < rule['cooldown']:
+        return False
+    value = json.dumps({'attempted_at': stamp, 'result': 'reserved', 'mode': rule['mode']})
+    try:
+        if row is None:
+            db.session.add(SystemSetting(key=key, value=value))
+        elif not SystemSetting.query.filter_by(key=key, value=old).update({'value': value}, synchronize_session=False):
+            db.session.rollback()
+            return False
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return False
+    return True
+
+
+def _restart(server):
+    session, error = get_xui_session(server)
+    if session is None or error:
+        return 'auth_unavailable'
+    base, prefix = extract_base_and_webpath(server.host)
+    try:
+        with session.post(base + prefix + '/panel/api/setting/restartPanel',
+                          json={}, timeout=(3, 8), allow_redirects=False, stream=True) as response:
+            if response.status_code in (401, 403, 404, 405):
+                return 'rejected_' + str(response.status_code)
+            if response.status_code != 200:
+                return 'unconfirmed'
+            body = bytearray()
+            for chunk in response.iter_content(1024):
+                body.extend(chunk)
+                if len(body) > 4096:
+                    return 'unconfirmed'
+            result = json.loads(body)
+            return 'acknowledged' if isinstance(result, dict) and result.get('success') is True else 'rejected'
+    except (requests.RequestException, ValueError):
+        # A restarting listener can close before the HTTP response arrives.
+        return 'unconfirmed'
+
+
+def _alert(rule, message):
+    from app import _telegram_bot_api_client
+    from panel.jobs.messaging import _notification_bot_for_reseller
+    from panel.services.backup import _get_telegram_backup_settings, _telegram_backup_route_proxies
+    from telegram_bot_runtime import TelegramBotApi, TelegramRoute
+
+    notify = rule['notify']
+    if notify == 'none':
+        return 'off'
+    if notify == 'backup':
+        cfg = _get_telegram_backup_settings()
+        chat = str(cfg.get('chat_id') or '').strip()
+        if not cfg.get('bot_token') or not _valid_chat(chat):
+            return 'not_configured'
+        proxies, error = _telegram_backup_route_proxies(cfg)
+        if error:
+            return 'route_unavailable'
+        api = TelegramBotApi(cfg['bot_token'], [TelegramRoute('backup', proxies)])
+        destinations = {int(chat)}
+    else:
+        bot = _notification_bot_for_reseller(None)
+        if bot is None:
+            return 'not_configured'
+        api = _telegram_bot_api_client(bot)
+        destinations = {int(rule['chat_id'])} if notify == 'custom' else {
+            int(admin.telegram_id) for admin in Admin.query.filter_by(enabled=True)
+            if (admin.is_superadmin or admin.role in ('admin', 'superadmin'))
+            and _valid_chat(str(admin.telegram_id or '').strip()) and int(admin.telegram_id) > 0
+        }
+    if not destinations:
+        return 'not_configured'
+    delivered = set()
+    for chat in sorted(destinations):
+        try:
+            api.send_message(chat, message)
+            delivered.add(chat)
+        except Exception:
+            continue
+    return 'sent' if delivered == destinations else 'partial' if delivered else 'failed'
+
+
+def _persist_state(server_id, state):
+    key = STATE_PREFIX + str(server_id)
+    row = db.session.get(SystemSetting, key, populate_existing=True)
+    value = _decode(row.value if row else None, {})
+    if row is None:
+        row = SystemSetting(key=key)
+        db.session.add(row)
+    value.update(state)
+    if row.value == json.dumps(value):
+        return
+    row.value = json.dumps(value)
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+
+
+def _eligible(server):
+    return (server is not None and server.enabled and not server.hidden
+            and not server.allow_insecure and server.host.startswith('https://')
+            and server.panel_type in ('auto', 'sanaei'))
+
+
+def run_check(app, rule, previous):
+    from app import _add_health_log
+
+    with app.app_context():
+        server_id = rule['server_id']
+        server = db.session.get(Server, server_id)
+        if not _eligible(server):
+            state = {'state': 'server_ineligible', 'since': None}
+            _persist_state(server_id, state)
+            return state
+        state, trigger = evaluate(rule, previous, _sample(server, time.time(), rule['conditions']))
+        stamp = time.time()
+        if state.get('since') is not None and state['since'] == previous.get('since') and previous.get('acted'):
+            state.update(state='cooldown', acted=True)
+        elif trigger:
+            # Read the current policy after the sample, before any external side effect.
+            db.session.expire_all()
+            if rule not in rules():
+                return {}
+            if not _eligible(db.session.get(Server, server_id, populate_existing=True)):
+                state = {'state': 'server_ineligible', 'since': None}
+                _persist_state(server_id, state)
+                return state
+            if not _reserve(server_id, rule, stamp):
+                state['state'] = 'cooldown'
+                state['acted'] = True
+            else:
+                result = _restart(server) if rule['mode'] == 'restart' else 'observation_only'
+                conditions = ', '.join(f"{check['metric']}={state['values'].get(check['metric'])}"
+                                       f" ({METRICS[check['metric']][0]} {check['value']})" for check in rule['conditions'])
+                message = f"Eve · {server.name} · X-UI recovery\nResult: {result}\n{rule['join'].upper()} for {rule['duration']}s · {state['source']}\n{conditions}"
+                _persist_state(server_id, {'result': result})
+                _add_health_log('warning', 'server', message, details={'server_id': server_id, 'result': result})
+                try:
+                    notification = _alert(rule, message)
+                except Exception:
+                    notification = 'failed'
+                _persist_state(server_id, {'telegram': notification})
+                state.update(state='cooldown', acted=True)
+        state.setdefault('since', None)
+        state.setdefault('acted', False)
+        _persist_state(server_id, state)
+        return state
+
+
+def worker():
+    from app import app
+
+    workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix='xui-recovery')
+    pending = {}
+    observed = {}
+    scheduled = {}
+    while True:
+        try:
+            with app.app_context():
+                active = {rule['server_id']: rule for rule in rules() if rule['mode'] != 'off'}
+            for sid, (rule, task) in list(pending.items()):
+                if task.done():
+                    del pending[sid]
+                    try:
+                        observed[sid] = (rule, task.result())
+                    except Exception:
+                        observed.pop(sid, None)
+                        app.logger.warning('X-UI recovery check failed for server %d', sid)
+            for sid in observed.keys() - active.keys():
+                observed.pop(sid, None)
+            now = time.monotonic()
+            for sid in scheduled.keys() - active.keys():
+                scheduled.pop(sid, None)
+            for sid, rule in sorted(active.items(), key=lambda item: scheduled.get(item[0], 0)):
+                if len(pending) >= 4:
+                    break
+                if sid in pending or now < scheduled.get(sid, 0):
+                    continue
+                previous_rule, previous = observed.get(sid, (None, {}))
+                pending[sid] = (rule, workers.submit(run_check, app, rule, previous if previous_rule == rule else {}))
+                scheduled[sid] = now + SAMPLE_SECONDS
+        except Exception:
+            app.logger.warning('Could not load the X-UI recovery rules')
+        time.sleep(3)
+
+
+def view():
+    saved = rules()
+    ids = [rule['server_id'] for rule in saved]
+    states = db.session.query(SystemSetting).filter(SystemSetting.key.in_([STATE_PREFIX + str(sid) for sid in ids])).all()
+    servers = Server.query.filter_by(enabled=True).order_by(Server.name).all()
+    return {'rules': saved, 'states': {row.key.removeprefix(STATE_PREFIX): _decode(row.value, {}) for row in states},
+            'servers': [{'id': item.id, 'name': item.name} for item in servers if not item.hidden]}

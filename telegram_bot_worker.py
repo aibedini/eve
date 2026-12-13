@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import heapq
 import json
 import os
 import random
@@ -11,10 +12,12 @@ import signal
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, unquote, urlparse
 
-from flask import session as flask_session
+from flask import current_app, session as flask_session
 
 os.environ.setdefault("DISABLE_BACKGROUND_THREADS", "true")
 os.environ.setdefault("EVE_PROCESS_ROLE", "telegram-bot")
@@ -100,6 +103,9 @@ from panel.services.billing import (  # noqa: E402
     catalog_offer, customer_package_price, customer_package_visible, pricing_quote,
 )
 from panel.services.wallet import apply_balance_delta  # noqa: E402
+from panel.services import subscription_details, telegram_recovery, telegram_workspace, xui_recovery  # noqa: E402
+from panel.services.permissions import has_permission, normalize_role  # noqa: E402
+from panel.services.support import can_access_request  # noqa: E402
 from panel.services.order_cancellation import (  # noqa: E402
     cancel_pending_order, order_refund_amount, revoke_completed_order, serialize_order_execution,
 )
@@ -477,7 +483,383 @@ def _send_main_menu(api: TelegramBotApi, bot: TelegramBotInstance, chat_id: int,
     )
 
 
-def _send_owned_services(api: TelegramBotApi, chat_id: int, language: str,
+def _recovery_rule_text(rule):
+    metrics = {name: short for short, name in telegram_recovery.METRICS.items()}
+    checks = ', '.join(f"{metrics[check['metric']]}={check['value']:g}" for check in rule['conditions'])
+    destination = rule['notify'] + (f":{rule['chat_id']}" if rule['chat_id'] else '')
+    return (f"#{rule['server_id']} · {rule['mode']} · {rule['join'].upper()}\n"
+            f"{checks} · {rule['duration']}s / {rule['cooldown']}s · {destination}")
+
+
+def _send_recovery_workspace(api, bot, chat_id, user_id, fa, action=''):
+    if chat_id != user_id or telegram_recovery.operator(bot, user_id) is None:
+        return
+    buttons = []
+    if action.startswith('set '):
+        try:
+            draft = telegram_recovery.create_draft(bot, user_id, telegram_recovery.parse_rule(action[4:]))
+        except ValueError as exc:
+            message = ('قاعده نامعتبر است' if fa else 'Invalid rule') + f' ({exc})'
+        else:
+            message = _recovery_rule_text(draft['rule']) + ('\nپیش‌نویس تا ۱۰ دقیقه برای تأیید سوپرادمین دوم آماده است.' if fa else
+                           '\nDraft available for a second superadmin to approve for 10 minutes.')
+            buttons.append([{'text': 'لغو پیش‌نویس' if fa else 'Cancel draft',
+                             'callback_data': f"recovery:cancel:{draft['nonce']}"}])
+    elif action.startswith('cancel:'):
+        removed = telegram_recovery.cancel_draft(bot, user_id, action.partition(':')[2])
+        message = ('پیش‌نویس لغو شد.' if fa else 'Draft canceled.') if removed else (
+            'پیش‌نویس پیدا نشد.' if fa else 'Draft not found.')
+    elif action.startswith(('review:', 'apply:')):
+        operation, _, payload = action.partition(':')
+        who, _, nonce = payload.partition(':')
+        if not who.isascii() or not who.isdigit() or len(who) > 15:
+            return
+        requester_id = int(who)
+        if operation == 'review':
+            draft = next((row for owner, row in telegram_recovery.pending(bot)
+                          if owner == requester_id and row['nonce'] == nonce), None)
+            if draft is None:
+                message = 'پیش‌نویس منقضی شده است.' if fa else 'Draft expired.'
+            else:
+                message = _recovery_rule_text(draft['rule'])
+                if requester_id != user_id:
+                    buttons.append([{'text': 'تأیید و ذخیره' if fa else 'Approve and save',
+                                     'callback_data': f'recovery:apply:{who}:{nonce}'}])
+        else:
+            result = telegram_recovery.apply_draft(bot, user_id, requester_id, nonce)
+            message = ('قاعده ذخیره شد.' if fa else 'Rule saved.') if result == 'saved' else (
+                ('قاعده ذخیره نشد' if fa else 'Rule not saved') + f' ({result})')
+    else:
+        servers = Server.query.filter_by(enabled=True, hidden=False).order_by(Server.name).limit(16)
+        listing = [f'{server.id} · {server.name[:55]}' for server in servers]
+        message = '\n'.join([
+            'قواعد بازیابی X-UI' if fa else 'X-UI recovery rules',
+            *[_recovery_rule_text(rule) for rule in xui_recovery.rules()],
+            'شناسهٔ سرور' if fa else 'Server ID', *listing,
+            'قالب ساخت یا ویرایش' if fa else 'Create or edit syntax',
+            '/recovery set 1 observe all 180 3600 backup cpu=95,ram=92',
+            'off / observe / restart · all / any · none / backup / admins / custom:CHAT_ID',
+            'cpu / ram (%) · network (kbps) · xray=1',
+        ])
+        for owner, draft in telegram_recovery.pending(bot):
+            buttons.append([{'text': ('بازبینی قاعدهٔ سرور ' if fa else 'Review server ') + str(draft['rule']['server_id']),
+                             'callback_data': f"recovery:review:{owner}:{draft['nonce']}"}])
+            if len(buttons) >= 12:
+                break
+    base = telegram_workspace.workspace_base_url(_public_base_url())
+    if base:
+        buttons.append([{'text': 'گزینهٔ جایگزین در Eve' if fa else 'Open fallback in Eve',
+                         'url': base + '/telegram-workspace/settings/3'}])
+    buttons.append([{'text': 'قواعد بازیابی' if fa else 'Recovery rules', 'callback_data': 'recovery:home'}])
+    api.send_message(chat_id, message[:3900], reply_markup={'inline_keyboard': buttons})
+
+
+_telegram_backup_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='telegram-db-backup')
+_telegram_backup_lock = threading.Lock()
+_telegram_backup_job = None
+_telegram_backup_started = float('-inf')
+
+
+def _run_telegram_backup(app, admin_id):
+    from panel.services import audit
+    from panel.services.backup import _create_database_backup_file
+
+    with app.app_context():
+        admin = db.session.get(Admin, admin_id)
+        if not admin or not admin.enabled or normalize_role(admin) != 'superadmin':
+            raise PermissionError('backup operator unavailable')
+        filename = _create_database_backup_file('backup_telegram')
+        audit.record('backup.create.telegram', actor=admin, meta={'filename': filename})
+        db.session.commit()
+        return filename
+
+
+def _send_operator_backups(api, chat_id, admin, fa, action):
+    global _telegram_backup_job, _telegram_backup_started
+    from app import BACKUP_DIR
+    from panel.services import audit
+    from panel.services.backup import _get_system_setting_value, _set_system_setting_value
+
+    options = {'daily': 'روزانه' if fa else 'Daily', 'weekly': 'هفتگی' if fa else 'Weekly',
+               'monthly': 'ماهانه' if fa else 'Monthly', 'disabled': 'خاموش' if fa else 'Disabled'}
+    current = _get_system_setting_value('backup_frequency', 'disabled')
+    mode, _, value = action.partition(':')
+    if mode in ('schedule', 'save') and value not in options:
+        return
+    if mode == 'save':
+        _set_system_setting_value('backup_frequency', value)
+        audit.record('backup.schedule.telegram', actor=admin, meta={'before': current, 'after': value})
+        db.session.commit()
+        current = value
+    if mode == 'schedule':
+        message = ('زمان‌بندی بکاپ ' if fa else 'Backup schedule ') + options[value]
+        buttons = [[{'text': 'ذخیره' if fa else 'Save', 'callback_data': f'workspace:backups:save:{value}'}]]
+    elif mode == 'confirm':
+        message = 'یک بکاپ جدید از دیتابیس Eve ساخته شود؟' if fa else 'Create a new Eve database backup?'
+        buttons = [[{'text': 'ساخت بکاپ' if fa else 'Create backup', 'callback_data': 'workspace:backups:create'}]]
+    elif mode in ('create', 'status'):
+        with _telegram_backup_lock:
+            now = time.monotonic()
+            if (mode == 'create' and now - _telegram_backup_started >= 60
+                    and (_telegram_backup_job is None or _telegram_backup_job.done())):
+                _telegram_backup_job = _telegram_backup_pool.submit(
+                    _run_telegram_backup, current_app._get_current_object(), admin.id)
+                _telegram_backup_started = now
+            job = _telegram_backup_job
+        if job is None:
+            message = 'کاری ثبت نشده است.' if fa else 'No backup requested.'
+        elif not job.done():
+            message = 'بکاپ در حال ساخت است.' if fa else 'Backup is in progress.'
+        else:
+            try:
+                message = ('بکاپ آماده شد · ' if fa else 'Backup ready · ') + job.result()
+            except Exception:
+                message = 'ساخت بکاپ ناموفق بود.' if fa else 'Backup creation failed.'
+        buttons = [[{'text': 'بررسی وضعیت' if fa else 'Refresh status', 'callback_data': 'workspace:backups:status'}]]
+    else:
+        try:
+            with os.scandir(BACKUP_DIR) as entries:
+                files = heapq.nlargest(8, (
+                    (entry.stat(follow_symlinks=False).st_mtime, entry.name)
+                    for entry in entries if entry.is_file(follow_symlinks=False)
+                    and Path(entry.name).suffix.lower() in ('.db', '.dump', '.sql', '.zip')
+                ))
+        except OSError:
+            files = []
+        message = '\n'.join([
+            ('زمان‌بندی بکاپ ' if fa else 'Backup schedule ') + options.get(current, current),
+            'آخرین فایل‌ها' if fa else 'Latest files',
+            *[name[:100] for _, name in files],
+        ])
+        buttons = [[{'text': label, 'callback_data': f'workspace:backups:schedule:{key}'}]
+                   for key, label in options.items()]
+        buttons.append([{'text': 'ساخت بکاپ جدید' if fa else 'Create backup',
+                         'callback_data': 'workspace:backups:confirm'}])
+    base = telegram_workspace.workspace_base_url(_public_base_url())
+    if base:
+        buttons.append([{'text': 'بازیابی و دانلود در Eve' if fa else 'Restore or download in Eve',
+                         'url': base + '/telegram-workspace/settings/2'}])
+    buttons.append([{'text': 'بازگشت' if fa else 'Back',
+                     'callback_data': 'workspace:backups' if mode else 'workspace:home'}])
+    api.send_message(chat_id, message, reply_markup={'inline_keyboard': buttons})
+
+
+def _send_operator_server_health(api, chat_id, fa, section):
+    from panel.services import xui_live, xui_live_details, xui_recovery, xui_traffic_view
+
+    buttons = []
+    if section == 'health':
+        servers = Server.query.filter_by(enabled=True, hidden=False).order_by(Server.name).limit(16)
+        buttons = [[{'text': server.name[:60], 'callback_data': f'workspace:server-{server.id}'}]
+                   for server in servers]
+        lines = ['سلامت و ترافیک سرورها' if fa else 'Server health and traffic']
+        back = 'workspace:home'
+    else:
+        number = section.removeprefix('server-')
+        if not number.isascii() or not number.isdigit() or len(number) > 9:
+            return
+        server = db.session.get(Server, int(number))
+        if server is None or not server.enabled or server.hidden:
+            api.send_message(chat_id, 'سرور در دسترس نیست.' if fa else 'Server unavailable.')
+            return
+        snapshot = xui_live_details.read(server.id) if server.id in xui_live.configured_servers() else {}
+        live = snapshot.get('parts', {}).get('rates', {}).get('rows')
+        traffic = xui_traffic_view.view(server.id, current_app._get_current_object(), live)
+        state = xui_recovery.server_state(server.id)
+        lines = [server.name[:80]]
+        if state.get('result'):
+            lines.append(('آخرین اقدام ' if fa else 'Last recovery result ') + str(state['result']))
+        values = state.get('values') or {}
+        if values:
+            labels = (('cpu_percent', 'CPU', '%'), ('memory_percent', 'RAM', '%'),
+                      ('network_kbps', 'Network', ' kbps'))
+            readings = [f'{label} {values[key]}{unit}' for key, label, unit in labels if values.get(key) is not None]
+            if readings:
+                lines.append(('آخرین نمونهٔ بازیابی · ' if fa else 'Last recovery sample · ') + ' · '.join(readings))
+        for direction, group in traffic['traffic'].items():
+            source = group.get('source', '–')
+            freshness = (' · آخرین داده' if fa else ' · Last known') if group.get('stale') else ''
+            lines.append(f'{direction.title()} · {source}{freshness}')
+            for row in group['rows'][:4]:
+                live_rate = _telegram_route_speed(row.get('up_bps'), row.get('down_bps'))
+                avg_rate = _telegram_route_speed(row.get('avg_up_bps'), row.get('avg_down_bps'))
+                share = row.get('share')
+                lines.append(f"{row['label'][:45]} · {live_rate} / {avg_rate}" +
+                             (f' · {share:.1f}%' if share is not None else ''))
+        lines.append(('زنده / میانگین · سهم' if fa else 'Live / average · share') if traffic['traffic'] else
+                     ('نمونهٔ ترافیک هنوز آماده نیست.' if fa else 'Traffic samples are unavailable yet.'))
+        for balancer in (traffic.get('balancers') or [])[:4]:
+            target = balancer.get('override') or ', '.join(balancer.get('preferred') or [])
+            lines.append(f"Balancer {balancer['tag'][:40]} · {target[:100] or '–'}")
+        buttons.append([{'text': 'به‌روزرسانی' if fa else 'Refresh',
+                         'callback_data': f'workspace:server-{server.id}'}])
+        back = 'workspace:health'
+    buttons.append([{'text': 'بازگشت' if fa else 'Back', 'callback_data': back}])
+    api.send_message(chat_id, '\n'.join(lines), reply_markup={'inline_keyboard': buttons})
+
+
+def _telegram_route_speed(up, down):
+    return ' / '.join(f'{value / 1000:,.0f} kbps {arrow}' if value is not None else '–'
+                      for value, arrow in ((up, '↑'), (down, '↓')))
+
+
+def _send_operator_records(api, chat_id, admin, fa, view, search=''):
+    from panel.models import BnqoLink, PulseRun, SmsSendLog, Transaction
+
+    role = normalize_role(admin)
+    if role not in ('reseller', 'admin', 'superadmin'):
+        return
+    if view == 'accounts' and has_permission(admin, 'clients.read'):
+        query = ServiceOwnership.query.filter_by(revoked_at=None)
+        if role == 'reseller':
+            query = query.filter_by(reseller_id=admin.id)
+        if search:
+            query = query.filter(ServiceOwnership.client_email_snapshot.icontains(search[:64], autoescape=True))
+        lines = ['سرویس‌های مشتریان' if fa else 'Customer services']
+        for owned in query.order_by(ServiceOwnership.id.desc()).limit(12):
+            label = (owned.client_email_snapshot or f'#{owned.id}')[:70]
+            lines.append(f'#{owned.id} · {label} · #{owned.server_id}')
+        lines.append('/accounts ' + ('نام سرویس' if fa else 'service-name'))
+    elif view == 'transactions' and has_permission(admin, 'finance.read'):
+        query = Transaction.query
+        if role == 'reseller':
+            query = query.filter_by(admin_id=admin.id)
+        lines = ['آخرین تراکنش‌ها (تومان)' if fa else 'Latest transactions (toman)']
+        for row in query.order_by(Transaction.created_at.desc(), Transaction.id.desc()).limit(12):
+            lines.append(f'#{row.id} · {row.created_at:%Y-%m-%d} · {row.type} · {row.amount:,}')
+    elif view == 'diagnostics' and role == 'superadmin':
+        lines = ['آخرین اجراهای Pulse' if fa else 'Latest Pulse runs']
+        for row in PulseRun.query.order_by(PulseRun.id.desc()).limit(6):
+            lines.append(f"#{row.id} · {(row.server_name or '–')[:50]} · {row.status}")
+        lines.append('وضعیت لینک‌های BNQO' if fa else 'BNQO link status')
+        for row in BnqoLink.query.order_by(BnqoLink.id.desc()).limit(6):
+            lines.append(f'#{row.id} · {row.name[:50]} · {row.status}')
+    elif view == 'sms-activity' and has_permission(admin, 'secrets.manage'):
+        lines = ['آخرین وضعیت پیامک‌ها' if fa else 'Latest SMS delivery status']
+        for row in SmsSendLog.query.order_by(SmsSendLog.id.desc()).limit(12):
+            lines.append(f"#{row.id} · {(row.server_name or '–')[:40]} · {row.state} · {row.status}")
+    else:
+        return
+    buttons = [[{'text': 'بازگشت' if fa else 'Back', 'callback_data': 'workspace:home'}]]
+    base = telegram_workspace.workspace_base_url(_public_base_url())
+    if base:
+        destination = {'accounts': 'services/0', 'transactions': 'finance/1',
+                       'diagnostics': 'infra/3', 'sms-activity': 'settings/8'}[view]
+        buttons.insert(0, [{'text': 'گزینهٔ جایگزین در Eve' if fa else 'Open fallback in Eve',
+                            'url': f'{base}/telegram-workspace/{destination}'}])
+    api.send_message(chat_id, '\n'.join(lines), reply_markup={'inline_keyboard': buttons})
+
+
+def _send_operator_workspace(api, bot, chat_id, user_id, language, section='home'):
+    if chat_id != user_id or user_id <= 0:
+        return
+    fa = language == 'fa'
+    admin = telegram_workspace.operator_for(user_id, bot)
+    if admin is None:
+        api.send_message(chat_id, 'دسترسی عملیاتی فعال نیست.' if fa else 'Operator access is unavailable.')
+        return
+    role = normalize_role(admin)
+    sections = telegram_workspace.available_sections(admin)
+    can_read_tickets = role == 'support' or has_permission(admin, 'telegram.read')
+    back = [{'text': 'بازگشت' if fa else 'Back', 'callback_data': 'workspace:home'}]
+    record_view, _, search = section.partition(':')
+    if record_view in ('accounts', 'transactions', 'diagnostics', 'sms-activity'):
+        _send_operator_records(api, chat_id, admin, fa, record_view, search)
+        return
+    if section == 'sales' and role == 'reseller' and has_permission(admin, 'clients.read'):
+        active = ServiceOwnership.query.filter_by(reseller_id=admin.id, revoked_at=None)
+        customers = db.session.query(ServiceOwnership.customer_id).filter_by(
+            reseller_id=admin.id, revoked_at=None).distinct().count()
+        services = active.count()
+        label = (f'مشتریان دارای سرویس {customers}\nسرویس‌های واگذارشده {services}' if fa else
+                 f'Customers with services {customers}\nAssigned services {services}')
+        if bot.owner_admin_id == admin.id:
+            purchases = TelegramPurchaseRequest.query.filter_by(bot_instance_id=bot.id, status='pending').count()
+            label += f'\nسفارش‌های در انتظار این بات {purchases}' if fa else f'\nPending orders on this bot {purchases}'
+        api.send_message(chat_id, label, reply_markup={'inline_keyboard': [back]})
+        return
+    if role == 'superadmin' and (section == 'health' or section.startswith('server-')):
+        _send_operator_server_health(api, chat_id, fa, section)
+        return
+    if role == 'superadmin' and (section == 'backups' or section.startswith('backups:')):
+        _send_operator_backups(api, chat_id, admin, fa, section.partition(':')[2])
+        return
+    ticket_view, separator, cursor = section.partition(':')
+    if ticket_view in ('tickets', 'tickets-mine') and can_read_tickets:
+        if separator and (not cursor.isascii() or not cursor.isdigit() or len(cursor) > 9):
+            return
+        query = TelegramServiceRequest.query.filter_by(bot_instance_id=bot.id, request_type='support')
+        query = query.filter(TelegramServiceRequest.status.in_(('pending', 'in_progress')))
+        if cursor:
+            query = query.filter(TelegramServiceRequest.id < int(cursor))
+        if ticket_view == 'tickets-mine':
+            query = query.filter_by(assigned_admin_id=admin.id)
+        elif role != 'superadmin':
+            assigned = TelegramServiceRequest.assigned_admin_id
+            query = query.filter(assigned.is_(None) | (assigned == admin.id))
+        if role == 'reseller':
+            query = query.join(ServiceOwnership).filter(ServiceOwnership.reseller_id == admin.id)
+        rows = []
+        tickets = query.order_by(TelegramServiceRequest.id.desc()).limit(41).all()
+        for position, ticket in enumerate(tickets[:40], start=1):
+            if role == 'support' and not can_access_request(admin, ticket, 'telegram_reply'):
+                continue
+            rows.append([
+                {'text': f'#{ticket.id} · ' + ('پاسخ' if fa else 'Reply'),
+                 'callback_data': f'admin-support:{ticket.id}:reply'},
+                {'text': 'پذیرش' if fa else 'Claim', 'callback_data': f'admin-support:{ticket.id}:claim'},
+                {'text': 'بستن' if fa else 'Close', 'callback_data': f'admin-support:{ticket.id}:close'},
+            ])
+            if len(rows) == 8:
+                break
+        title = ('آخرین تیکت‌های قابل رسیدگی' if fa else 'Latest tickets you can handle') if rows else (
+            'تیکتی در این نما پیدا نشد.' if fa else 'No tickets found in this view.')
+        if tickets and position < len(tickets):
+            rows.append([{'text': 'صفحهٔ بعد' if fa else 'Next page',
+                          'callback_data': f'workspace:{ticket_view}:{tickets[position - 1].id}'}])
+        api.send_message(chat_id, title, reply_markup={'inline_keyboard': [*rows, back]})
+        return
+    if section in sections:
+        title_fa, title_en, entries = sections[section]
+        base = telegram_workspace.workspace_base_url(_public_base_url())
+        rows = [[{'text': label_fa if fa else label_en, 'url': f'{base}/telegram-workspace/{section}/{index}'}]
+                for label_fa, label_en, _, index in entries] if base else []
+        prompt = ('برای ادامه وارد Eve شوید.' if fa else 'Sign in to Eve to continue.') if base else (
+            'آدرس HTTPS عمومی Eve تنظیم نشده است.' if fa else 'A public HTTPS URL for Eve is not configured.')
+        api.send_message(chat_id, f'{title_fa if fa else title_en}\n{prompt}',
+                         reply_markup={'inline_keyboard': [*rows, back]})
+        return
+    rows = [[{'text': title_fa if fa else title_en, 'callback_data': f'workspace:{key}'}]
+            for key, (title_fa, title_en, _) in sections.items()]
+    if can_read_tickets:
+        rows.append([{'text': 'تیکت‌های باز' if fa else 'Open tickets', 'callback_data': 'workspace:tickets'},
+                     {'text': 'واگذارشده به من' if fa else 'Assigned to me', 'callback_data': 'workspace:tickets-mine'}])
+    if role in ('reseller', 'admin', 'superadmin'):
+        if has_permission(admin, 'clients.read'):
+            rows.append([{'text': 'سرویس‌های مشتریان' if fa else 'Customer services',
+                          'callback_data': 'workspace:accounts'}])
+        if has_permission(admin, 'finance.read'):
+            rows.append([{'text': 'آخرین تراکنش‌ها' if fa else 'Latest transactions',
+                          'callback_data': 'workspace:transactions'}])
+    if role == 'superadmin':
+        rows.append([{'text': 'سلامت و ترافیک سرورها' if fa else 'Server health and traffic',
+                      'callback_data': 'workspace:health'}])
+        rows.append([{'text': 'زمان‌بندی و فهرست بکاپ‌ها' if fa else 'Backup schedule and files',
+                      'callback_data': 'workspace:backups'}])
+        rows.append([{'text': 'وضعیت Pulse و BNQO' if fa else 'Pulse and BNQO status',
+                      'callback_data': 'workspace:diagnostics'}])
+        if not bot.owner_admin_id:
+            rows.append([{'text': 'قواعد بازیابی X-UI' if fa else 'X-UI recovery rules',
+                          'callback_data': 'recovery:home'}])
+    if role in ('admin', 'superadmin') and has_permission(admin, 'secrets.manage'):
+        rows.append([{'text': 'وضعیت ارسال پیامک' if fa else 'SMS delivery status',
+                      'callback_data': 'workspace:sms-activity'}])
+    if role == 'reseller' and has_permission(admin, 'clients.read'):
+        rows.append([{'text': 'خلاصهٔ فروش' if fa else 'Sales summary', 'callback_data': 'workspace:sales'}])
+    api.send_message(chat_id, 'میز کار Eve' if fa else 'Eve workspace', reply_markup={'inline_keyboard': rows})
+
+
+def _send_owned_services(api: TelegramBotApi, bot: TelegramBotInstance, chat_id: int, language: str,
                          identity: TelegramIdentity | None):
     lang = language if language in COPY else "fa"
     if identity is None or not identity.customer_id:
@@ -520,7 +902,7 @@ def _owned_service(user_id: int, ownership_id: int):
     return identity, ownership
 
 
-def _cached_owned_service_location(ownership: ServiceOwnership):
+def _cached_owned_service_location(ownership: ServiceOwnership, *, strict_uuid=False):
     email = str(ownership.client_email_snapshot or '').strip().lower()
     client_uuid = str(ownership.client_uuid or '').strip().lower()
     for inbound in (GLOBAL_SERVER_DATA.get('inbounds') or []):
@@ -533,7 +915,8 @@ def _cached_owned_service_location(ownership: ServiceOwnership):
             candidate_email = str(client.get('email') or '').strip().lower()
             raw = client.get('raw_client') if isinstance(client.get('raw_client'), dict) else {}
             candidate_uuid = str(client.get('id') or client.get('uuid') or raw.get('id') or '').strip().lower()
-            if (client_uuid and candidate_uuid == client_uuid) or (email and candidate_email == email):
+            if ((client_uuid and candidate_uuid == client_uuid)
+                    or (not strict_uuid and email and candidate_email == email)):
                 try:
                     inbound_id = int(inbound.get('id'))
                 except (TypeError, ValueError):
@@ -849,6 +1232,8 @@ def _service_status(client: dict | None, language: str) -> str:
 def _service_keyboard(ownership: ServiceOwnership, language: str):
     return {"inline_keyboard": [
         [{"text": _cc(language)["get_link_button"], "callback_data": f"service-link:{ownership.id}"}],
+        [{"text": "مصرف، دوره‌ها و دستگاه‌ها" if language == 'fa' else "Usage, renewals and devices",
+          "callback_data": f"service-insights:{ownership.id}:home"}],
         [
             {"text": _cc(language)["renew_button"], "callback_data": f"service-renew:{ownership.id}"},
             {"text": _cc(language)["support_button"], "callback_data": f"service-support:{ownership.id}"},
@@ -869,6 +1254,8 @@ def _service_delivery_keyboard(ownership_id: int, language: str):
     """
     return {"inline_keyboard": [
         [{"text": _cc(language)["get_link_button"], "callback_data": f"service-link:{ownership_id}"}],
+        [{"text": "مصرف، دوره‌ها و دستگاه‌ها" if language == 'fa' else "Usage, renewals and devices",
+          "callback_data": f"service-insights:{ownership_id}:home"}],
         [{"text": _cc(language)["service_rotate"], "callback_data": f"service-rotate:{ownership_id}"}],
         [
             {"text": _cc(language)["renew_button"], "callback_data": f"service-renew:{ownership_id}"},
@@ -951,6 +1338,86 @@ def _send_service_details(api: TelegramBotApi, bot: TelegramBotInstance, chat_id
         chat_id, text, parse_mode='HTML',
         reply_markup=keyboard,
     )
+
+
+def _send_service_insights(api, chat_id, user_id, language, ownership_id, view):
+    if chat_id != user_id or user_id <= 0:
+        return
+    fa = language == 'fa'
+    _, ownership = _owned_service(user_id, ownership_id)
+    if ownership is None or not ownership.server or not ownership.server.enabled:
+        api.send_message(chat_id, _cc(language)['invalid_service'])
+        return
+    buttons = [
+        [{'text': 'مصرف روزانه' if fa else 'Daily usage', 'callback_data': f'service-insights:{ownership_id}:day'},
+         {'text': 'مصرف ماهانه' if fa else 'Monthly usage', 'callback_data': f'service-insights:{ownership_id}:month'}],
+        [{'text': 'دوره‌های تمدید' if fa else 'Renewal cycles', 'callback_data': f'service-insights:{ownership_id}:cycles'},
+         {'text': 'اسلات دستگاه' if fa else 'Device slots', 'callback_data': f'service-insights:{ownership_id}:devices'}],
+        [{'text': 'فرمت سابسکریپشن' if fa else 'Subscription formats',
+          'callback_data': f'service-insights:{ownership_id}:formats'}],
+        [{'text': 'بازگشت' if fa else 'Back', 'callback_data': f'service:{ownership_id}'}],
+    ]
+    client, _ = _cached_owned_service_location(ownership, strict_uuid=True)
+    client = client or {}
+    raw = client.get('raw_client') if isinstance(client.get('raw_client'), dict) else {}
+    sub_id = str(raw.get('subId') or client.get('subId') or '').strip()
+    if sub_id and view in ('home', 'formats'):
+        base = telegram_workspace.workspace_base_url(_public_base_url())
+        if base:
+            label = ('صفحهٔ سابسکریپشن' if fa else 'Subscription page') if view == 'home' else (
+                'لینک استاندارد' if fa else 'Standard link')
+            buttons.insert(0, [{'text': label, 'url': f'{base}/s/{ownership.server_id}/{quote(sub_id, safe="")}'}])
+    unavailable = 'اطلاعات فعلاً در دسترس نیست.' if fa else 'This information is unavailable.'
+    lines = ['جزئیات سرویس' if fa else 'Service insights']
+    if not sub_id or view == 'home':
+        if not sub_id:
+            lines.append(unavailable)
+    elif view in ('day', 'month'):
+        values = telegram_workspace.usage_totals(ownership.server_id, sub_id, view)
+        lines = ['مصرف ثبت‌شده' if fa else 'Recorded usage']
+        peak = max(values.values(), default=0)
+        for period, size in values.items():
+            bar = '▰' * max(1, round(8 * size / peak)) if size and peak else ''
+            lines.append(f'{period} · {_format_traffic(size)} {bar}'.rstrip())
+        if not values:
+            lines.append('سابقه‌ای ثبت نشده است.' if fa else 'There is no recorded usage yet.')
+    elif view == 'cycles':
+        lines = ['دوره‌های ثبت‌شده' if fa else 'Recorded renewal cycles']
+        rows = telegram_workspace.renewal_history(ownership.server_id, sub_id)
+        for row in rows:
+            days = ('نامحدود' if fa else 'Unlimited') if row.is_unlimited_time else (
+                f'{row.days} روز' if fa else f'{row.days} days') if row.days is not None else '–'
+            volume = ('نامحدود' if fa else 'Unlimited') if row.is_unlimited_volume else (
+                _format_traffic(row.volume_bytes) if row.volume_bytes is not None else '–')
+            lines.append(f'{_localized_app_date(row.renewed_at, language)} · {days} · {volume}')
+        if not rows:
+            lines.append('سابقه‌ای ثبت نشده است.' if fa else 'There are no recorded renewals yet.')
+    elif view in ('devices', 'formats'):
+        result = subscription_details.read_or_schedule(
+            current_app._get_current_object(), ownership.server_id, sub_id, str(client.get('email') or ''), 'info')
+        if result.get('pending') and not result.get('devices' if view == 'devices' else 'usage'):
+            lines.append('در حال دریافت اطلاعات. چند ثانیه بعد دوباره همین گزینه را بزنید.' if fa else
+                         'Fetching details. Select the same option again in a few seconds.')
+        elif view == 'devices' and isinstance(result.get('devices'), dict):
+            devices = result['devices']
+            if devices.get('active'):
+                lines.append((f"ثبت‌شده {devices['registered']} از {devices['limit']} · باقی‌مانده {devices['remaining']}"
+                              if fa else f"Registered {devices['registered']} of {devices['limit']} · {devices['remaining']} remaining"))
+            else:
+                lines.append('محدودیت دستگاه فعال نیست.' if fa else 'Device limits are disabled.')
+        elif view == 'formats' and isinstance(result.get('usage'), dict):
+            formats = result['usage'].get('formats', {})
+            links = [{'text': label, 'url': formats[key]} for key, label in (('json', 'JSON'), ('clash', 'Clash'))
+                     if formats.get(key)]
+            if links:
+                buttons.insert(0, links)
+            else:
+                lines.append(unavailable)
+        else:
+            lines.append(unavailable)
+        if result.get('stale'):
+            lines.append('آخرین اطلاعات ثبت‌شده' if fa else 'Last known data')
+    api.send_message(chat_id, '\n'.join(lines), reply_markup={'inline_keyboard': buttons})
 
 
 def _service_session(bot_id: int, user_id: int) -> TelegramServiceSession:
@@ -4141,6 +4608,18 @@ def _handle_callback(api: TelegramBotApi, bot: TelegramBotInstance, callback: di
     chat_id = int(chat.get("id") or 0)
     callback_id = str(callback.get("id") or "")
     data = str(callback.get("data") or "")
+    if data.startswith('recovery:'):
+        api.answer_callback(callback_id)
+        if chat.get('type') == 'private' and chat_id == user_id and user_id > 0:
+            _send_recovery_workspace(api, bot, chat_id, user_id, _state(bot, user_id).language == 'fa',
+                                     data.partition(':')[2])
+        return
+    if data.startswith('workspace:'):
+        api.answer_callback(callback_id)
+        if chat.get('type') == 'private' and chat_id == user_id and user_id > 0:
+            _send_operator_workspace(api, bot, chat_id, user_id, _state(bot, user_id).language,
+                                     data.partition(':')[2])
+        return
     if not user_id or not chat_id or not callback_id:
         return
     if data.startswith(('announcement-send:', 'announcement-cancel:')):
@@ -4219,7 +4698,7 @@ def _handle_callback(api: TelegramBotApi, bot: TelegramBotInstance, callback: di
         return
     protected_delivery_action = (
         data in ('service-list', 'purchase-list')
-        or data.startswith(('service:', 'service-renew:', 'purchase-order:'))
+        or data.startswith(('service:', 'service-renew:', 'purchase-order:', 'service-insights:'))
     )
     if (protected_delivery_action and bot.require_membership_on_delivery
             and _missing_required_channels(api, bot, user_id)):
@@ -4441,6 +4920,12 @@ def _handle_callback(api: TelegramBotApi, bot: TelegramBotInstance, callback: di
             api.answer_callback(callback_id)
             return
         _grant_emergency_access(api, bot, callback, ownership_id)
+        return
+    if data.startswith('service-insights:'):
+        api.answer_callback(callback_id)
+        parts = data.split(':')
+        if chat.get('type') == 'private' and len(parts) == 3 and parts[1].isascii() and parts[1].isdigit():
+            _send_service_insights(api, chat_id, user_id, language, int(parts[1]), parts[2])
         return
     if data.startswith('service:'):
         try:
@@ -5314,6 +5799,15 @@ def _handle_message(api: TelegramBotApi, bot: TelegramBotInstance, message: dict
         return
     user_id = int(sender["id"])
     chat_id = int(chat["id"])
+    command, _, arguments = str(message.get('text') or '').strip().partition(' ')
+    if command.partition('@')[0] == '/recovery' and user_id == chat_id:
+        _send_recovery_workspace(api, bot, chat_id, user_id, _state(bot, user_id).language == 'fa',
+                                 arguments.strip())
+        return
+    if command.partition('@')[0] == '/accounts' and user_id == chat_id:
+        _send_operator_workspace(api, bot, chat_id, user_id, _state(bot, user_id).language,
+                                 f'accounts:{arguments.strip()}')
+        return
     pending_admin_reply = TelegramServiceSession.query.filter_by(
         bot_instance_id=bot.id, telegram_user_id=user_id,
     ).first()
@@ -5333,7 +5827,9 @@ def _handle_message(api: TelegramBotApi, bot: TelegramBotInstance, message: dict
     # Route main-menu reply buttons by copy key, not by raw text, so per-bot
     # label overrides (both languages) keep working.
     menu_key = menu_label_map(bot).get(text)
-    if text == "/start" or text.startswith("/start "):
+    if text.partition('@')[0] == '/ops':
+        _send_operator_workspace(api, bot, chat_id, user_id, state.language)
+    elif text == "/start" or text.startswith("/start "):
         db.session.add(TelegramBotStartEvent(
             bot_instance_id=bot.id, telegram_user_id=user_id,
             is_new_user=existing_state is None,
@@ -5536,6 +6032,7 @@ def _poll_bot(bot: TelegramBotInstance):
                 {'command': 'new', 'description': '🚀 خرید سرویس جدید'},
                 {'command': 'renew', 'description': '♻️ تمدید سرویس'},
                 {'command': 'status', 'description': '📱 سرویس‌های من'},
+                {'command': 'ops', 'description': 'میز کار Eve برای حساب‌های مدیریتی'},
             ]})
             commands_prepared_bot_ids.add(bot.id)
         updates, route_name = api.get_updates(int(runtime.next_update_id or 0), timeout=25)

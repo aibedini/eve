@@ -10,7 +10,7 @@ import requests
 
 from panel.adapters.xui import extract_base_and_webpath, get_xui_session
 from panel.core.redis_client import GLOBAL_SERVER_DATA
-from panel.services import xui_live
+from panel.services import xui_live, xui_live_details
 
 _FEATURES = {
     'status': ('get', '/panel/api/server/status'),
@@ -119,9 +119,24 @@ def _with_worker_state(server_id, report):
     return dict(report, websocket_worker=state)
 
 
-def _client_rows(items):
-    return [{'email': row['email'], 'enabled': row.get('enable') is True}
-            for row in items if isinstance(row, dict) and isinstance(row.get('email'), str)]
+def _client_rows(items, source):
+    result = []
+    for row in items:
+        if not isinstance(row, dict) or not isinstance(row.get('email'), str):
+            continue
+        item = {'email': row['email'], 'enabled': row.get('enable') is True}
+        traffic = row.get('traffic') if source == 'rest' else row
+        if isinstance(traffic, dict):
+            up, down = traffic.get('up'), traffic.get('down')
+            if all(type(value) is int and 0 <= value < 2**63 for value in (up, down)):
+                item.update(upload_bytes=up, download_bytes=down, usage_source=source)
+            last = traffic.get('lastOnline')
+            if type(last) is int and 0 < last <= (time.time() + 300) * 1000:
+                item['last_online_ms'] = last
+        if source == 'snapshot' and row.get('is_online') is True:
+            item.update(online=True, activity_source='snapshot')
+        result.append(item)
+    return result
 
 
 def _snapshot_page(server_id, page, search):
@@ -133,7 +148,7 @@ def _snapshot_page(server_id, page, search):
     search = search.casefold()
     unique = {}
     for inbound in inbounds:
-        for row in _client_rows(inbound.get('clients') or ()):
+        for row in _client_rows(inbound.get('clients') or (), 'snapshot'):
             key = row['email'].casefold()
             if search in key:
                 previous = unique.get(key)
@@ -155,8 +170,13 @@ def read_client_page(server, page, search):
                 })
                 obj = data.get('obj') if isinstance(data, dict) and data.get('success') is True else None
                 if isinstance(obj, dict) and isinstance(obj.get('items'), list) and type(obj.get('filtered')) is int:
-                    return {'source': 'panel', 'total': max(0, obj['filtered']),
-                            'items': _client_rows(obj['items'][:PAGE_SIZE])}
+                    items = _client_rows(obj['items'][:PAGE_SIZE], 'rest')
+                    if server.id in xui_live.configured_servers():
+                        xui_live_details.add_client_activity(server.id, items)
+                    return {'source': 'panel', 'total': max(0, obj['filtered']), 'items': items}
         finally:
             _page_slots.release()
-    return _snapshot_page(server.id, page, search)
+    result = _snapshot_page(server.id, page, search)
+    if result and server.id in xui_live.configured_servers():
+        xui_live_details.add_client_activity(server.id, result['items'])
+    return result

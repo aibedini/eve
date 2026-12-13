@@ -10,7 +10,7 @@ from panel.models import (
     SystemConfig, get_pulse_settings,
 )
 from panel.routes.common import current_admin, login_required, permission_required
-from panel.services import subscription_layout
+from panel.services import subscription_layout, telegram_workspace
 from panel.services.billing import calculate_reseller_price, get_config
 from panel.services.payment_duplicate import duplicate_check_enabled
 from panel.services.subscription import (
@@ -29,6 +29,11 @@ bp = Blueprint('pages', __name__)
 def dashboard():
     from app import APP_VERSION, get_accessible_servers  # deferred: app-level helper, avoids circular import
     user = db.session.get(Admin, session['admin_id'])
+    workspace = session.pop('telegram_workspace_destination', None)
+    if workspace:
+        destination = telegram_workspace.workspace_destination(user, *workspace)
+        if destination:
+            return redirect(destination)
     servers = get_accessible_servers(user)
     
     base_cost_day = get_config('cost_per_day', 0)
@@ -62,6 +67,19 @@ def dashboard():
                          # admin, a role change or an upgrade never reuses a snapshot.
                          dashboard_cache_scope='%s:%s:%s' % (user.id, user.role, APP_VERSION),
                          sse_enabled=sse_enabled())
+
+@bp.get('/telegram-workspace/<section>/<int:index>')
+def telegram_workspace_entry(section, index):
+    group = telegram_workspace.SECTIONS.get(section)
+    if group is None or index >= len(group[2]):
+        return '', 404
+    admin = current_admin()
+    if admin is None:
+        session['telegram_workspace_destination'] = [section, index]
+        return redirect(url_for('auth.login'))
+    destination = telegram_workspace.workspace_destination(admin, section, index)
+    return redirect(destination) if destination else ('', 403)
+
 
 @bp.route('/servers')
 @login_required

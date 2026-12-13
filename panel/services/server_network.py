@@ -24,15 +24,15 @@ def _read_server(server_id, app):
     with app.app_context():
         server = db.session.get(Server, server_id)
         if not server or not server.enabled or server.hidden:
-            return None, None, 'unavailable'
+            return None, None, 'unavailable', None
         panel_session, error = get_xui_session(server)
         if error or panel_session is None:
-            return None, None, 'connection'
+            return None, None, 'connection', None
         status, error, _ = fetch_server_status(panel_session, server.host, server.panel_type)
         if error or not status:
-            return None, None, 'connection'
+            return None, None, 'connection', None
         up, down = status.get('network_up_bps'), status.get('network_down_bps')
-        return up, down, None if up is not None and down is not None else 'unsupported'
+        return up, down, None if up is not None and down is not None else 'unsupported', status.get('machine')
 
 
 def _sample(server_id, app):
@@ -65,9 +65,9 @@ def _sample(server_id, app):
             except Exception:
                 redis = None
         try:
-            up, down, error = _read_server(server_id, app)
+            up, down, error, machine = _read_server(server_id, app)
         except Exception:
-            up, down, error = None, None, 'connection'
+            up, down, error, machine = None, None, 'connection', None
         finished = time.time()
         sample = {
             'server_id': server_id, 'checked_at': finished,
@@ -76,6 +76,10 @@ def _sample(server_id, app):
             'download_bps': down if error is None else (cached or {}).get('download_bps'),
             'error': error,
         }
+        if machine:
+            sample.update(machine=machine, machine_at=finished)
+        elif cached and 'machine' in cached:
+            sample.update(machine=cached['machine'], machine_at=cached['machine_at'])
         with _lock:
             for sid in list(_cache):
                 if finished - _cache[sid]['checked_at'] > 60:
@@ -148,6 +152,8 @@ def collect_network(server_ids, app):
             if sid not in _scheduled and not 0 <= now - row.get('checked_at', 0) < POLL_SECONDS:
                 _scheduled[sid] = _pool.submit(_sample, sid, app)
     for row in rows:
+        row.pop('machine', None)
+        row.pop('machine_at', None)
         if row['server_id'] in configured:
             row.setdefault('source', 'rest')
         sample = live.get(row['server_id'])
@@ -174,3 +180,17 @@ def collect_network(server_ids, app):
         },
         'poll_seconds': POLL_SECONDS,
     }
+
+
+def cached_machine(server_id):
+    redis = get_redis()
+    sample = None
+    if redis is not None:
+        try:
+            sample = json.loads(redis.get(f'eve:network-rate:{server_id}') or b'null')
+        except Exception:
+            pass
+    if not sample:
+        with _lock:
+            sample = _cache.get(server_id, {})
+    return sample.get('machine_at'), sample.get('machine')

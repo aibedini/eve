@@ -1,5 +1,6 @@
 """Subscription-page, general, SSL, session, and health-log settings API routes (extracted from app.py)."""
 import os
+import json
 import re
 import subprocess
 from datetime import timedelta
@@ -13,7 +14,7 @@ from panel.models import (
     UsageHourly,
 )
 from panel.routes.common import (
-    login_required, permission_required, step_up_required,
+    login_required, permission_required, step_up_required, superadmin_required,
 )
 from panel.services.backup import _parse_int, _set_system_setting_value
 from panel.services.payment_duplicate import SETTING_KEY as PAYMENT_DUPLICATE_CHECK_KEY, duplicate_check_enabled
@@ -22,6 +23,36 @@ from panel.services.payment_duplicate import SETTING_KEY as PAYMENT_DUPLICATE_CH
 bp = Blueprint('settings', __name__)
 
 PERSISTED_DOMAIN_PATH = '/etc/eve-manager/domain'
+
+
+@bp.get('/api/settings/xui-recovery')
+@superadmin_required
+def xui_recovery_settings():
+    from panel.services import xui_recovery
+
+    response = jsonify(xui_recovery.view())
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@bp.put('/api/settings/xui-recovery')
+@superadmin_required
+@permission_required('settings.write')
+@step_up_required('settings.write')
+def save_xui_recovery_settings():
+    from panel.models import Server
+    from panel.services import xui_recovery
+
+    payload = request.get_json(silent=True)
+    try:
+        saved = xui_recovery.normalize_rules(
+            payload, {row.id for row in Server.query.filter_by(enabled=True) if not row.hidden},
+        )
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    _set_system_setting_value(xui_recovery.RULES_KEY, json.dumps(saved))
+    db.session.commit()
+    return jsonify(xui_recovery.view())
 
 
 def _nginx_conf_path() -> str:

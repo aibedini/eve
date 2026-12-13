@@ -1,0 +1,211 @@
+(() => {
+    'use strict';
+    const get = id => document.getElementById(id);
+    const details = get('xui-recovery');
+    if (!details) return;
+    const fa = document.documentElement.lang === 'fa';
+    const tr = (en, persian) => fa ? persian : en;
+    const root = get('xui-recovery-rules');
+    const feedback = get('xui-recovery-feedback');
+    const add = get('xui-recovery-add');
+    const save = get('xui-recovery-save');
+    const endpoint = '/api/settings/xui-recovery';
+    let servers = [];
+    let loaded = false;
+    let dirty = false;
+    const metrics = {
+        cpu_percent: ['CPU ≥ %', 90],
+        memory_percent: [tr('RAM ≥ %', 'رم ≥ ٪'), 90],
+        network_kbps: [tr('Network ≤ kbps', 'شبکه ≤ کیلوبیت‌برثانیه'), 20],
+        xray_down: [tr('Xray stopped', 'Xray متوقف'), 1],
+    };
+
+    function el(tag, cls, text) {
+        const node = document.createElement(tag);
+        if (cls) node.className = cls;
+        if (text) node.textContent = text;
+        return node;
+    }
+
+    function field(parent, label, name, value, options, min, max) {
+        const wrap = el('label', 'royalty-field');
+        wrap.append(el('span', '', label));
+        const control = el(options ? 'select' : 'input', options ? 'form-select' : 'form-input');
+        control.name = name;
+        if (options) {
+            for (const [id, text] of options) {
+                const option = el('option', '', text);
+                option.value = id;
+                control.append(option);
+            }
+        } else {
+            control.type = min == null ? 'text' : 'number';
+            if (min != null) {
+                control.min = min;
+                control.max = max;
+                control.step = name === 'value' ? 'any' : '1';
+            }
+        }
+        control.value = value;
+        wrap.append(control);
+        parent.append(wrap);
+        return wrap;
+    }
+
+    function button(label, callback) {
+        const node = el('button', 'btn btn-outline', label);
+        node.type = 'button';
+        node.addEventListener('click', callback);
+        return node;
+    }
+
+    function condition(parent, data) {
+        const row = el('div', 'xui-recovery-condition');
+        const metric = field(row, tr('Metric', 'متریک'), 'metric', data.metric,
+            Object.entries(metrics).map(([key, value]) => [key, value[0]])).lastChild;
+        const value = field(row, tr('Threshold', 'آستانه'), 'value', data.value, null, 0, 1000000);
+        function updateMetric() {
+            value.classList.toggle('hidden', metric.value === 'xray_down');
+            value.lastChild.value = metrics[metric.value][1];
+        }
+        metric.addEventListener('change', updateMetric);
+        value.classList.toggle('hidden', metric.value === 'xray_down');
+        row.append(button(tr('Remove condition', 'حذف شرط'), () => {
+            if (parent.childElementCount > 1) {
+                row.remove();
+                dirty = true;
+            }
+        }));
+        parent.append(row);
+    }
+
+    function rule(data, state = {}) {
+        const box = el('fieldset', 'xui-recovery-rule');
+        box.append(el('legend', '', tr('Recovery rule', 'قاعدهٔ بازیابی')));
+        const grid = el('div', 'xui-recovery-grid');
+        const choices = servers.map(server => [server.id, server.name]);
+        if (data.server_id && !servers.some(server => server.id === data.server_id)) {
+            choices.push([data.server_id, '#' + data.server_id]);
+        }
+        field(grid, tr('Server', 'سرور'), 'server_id', data.server_id, choices);
+        field(grid, tr('Mode', 'حالت'), 'mode', data.mode, [
+            ['off', tr('Off', 'خاموش')], ['observe', tr('Observe only', 'فقط آزمایشی')],
+            ['restart', tr('Restart X-UI panel', 'ری‌استارت پنل X-UI')],
+        ]);
+        field(grid, tr('Match', 'ترکیب شرط‌ها'), 'join', data.join, [
+            ['all', tr('All conditions (AND)', 'همهٔ شرط‌ها (و)')],
+            ['any', tr('Any condition (OR)', 'هر کدام از شرط‌ها (یا)')],
+        ]);
+        field(grid, tr('Sustained seconds', 'مدت پایدار به ثانیه'), 'duration', data.duration, null, 30, 3600);
+        field(grid, tr('Cooldown seconds', 'فاصلهٔ اقدام‌ها به ثانیه'), 'cooldown', data.cooldown, null, 900, 86400);
+        const notify = field(grid, tr('Telegram destination', 'مقصد تلگرام'), 'notify', data.notify, [
+            ['none', tr('No Telegram message', 'بدون پیام تلگرام')],
+            ['backup', tr('Backup chat and bot', 'چت و بات بکاپ')],
+            ['admins', tr('Administrators via central bot', 'مدیران با بات مرکزی')],
+            ['custom', tr('Custom chat via central bot', 'چت دلخواه با بات مرکزی')],
+        ]).lastChild;
+        const chat = field(grid, tr('Telegram chat ID', 'شناسهٔ چت تلگرام'), 'chat_id', data.chat_id);
+        const sync = () => chat.classList.toggle('hidden', notify.value !== 'custom');
+        notify.addEventListener('change', sync);
+        sync();
+        const checks = el('div', 'xui-recovery-conditions');
+        data.conditions.forEach(item => condition(checks, item));
+        const actions = el('div', 'xui-recovery-actions');
+        actions.append(button(tr('Add condition', 'افزودن شرط'), () => {
+            if (checks.childElementCount >= 4) return;
+            const used = new Set([...checks.querySelectorAll('[name="metric"]')].map(item => item.value));
+            const key = Object.keys(metrics).find(item => !used.has(item));
+            if (key) {
+                condition(checks, {metric: key, value: metrics[key][1]});
+                dirty = true;
+            }
+        }), button(tr('Remove rule', 'حذف قاعده'), () => {
+            box.remove();
+            dirty = true;
+        }));
+        const status = el('p', 'field-note');
+        const human = {
+            monitoring: tr('Monitoring', 'در حال پایش'), holding: tr('Condition held', 'شرط برقرار است'),
+            cooldown: tr('Action cooldown', 'فاصلهٔ بین اقدام‌ها'), no_data: tr('No fresh data', 'دادهٔ تازه نیست'),
+            insufficient_metrics: tr('Missing metrics', 'متریک کافی نیست'),
+            server_ineligible: tr('Server unavailable or TLS not verified', 'سرور در دسترس نیست یا TLS تأیید نشده'),
+            acknowledged: tr('Restart accepted', 'درخواست ری‌استارت پذیرفته شد'),
+            observation_only: tr('Observed only', 'فقط آزمایشی'), unconfirmed: tr('Restart unconfirmed', 'ری‌استارت تأیید نشده'),
+            sent: tr('Telegram sent', 'تلگرام ارسال شد'), failed: tr('Telegram delivery failed', 'ارسال تلگرام ناموفق'),
+        };
+        const labels = [state.state, state.result, state.telegram].filter(Boolean).map(key => human[key] || key);
+        if (state.source) labels.push(state.source === 'websocket' ? 'WebSocket' : 'REST');
+        if (state.attempted_at) labels.push(new Date(state.attempted_at * 1000).toLocaleString(fa ? 'fa-IR' : 'en'));
+        const values = Object.entries(state.values || {}).filter(([, value]) => Number.isFinite(value))
+            .map(([key, value]) => metrics[key][0] + ' ' + value);
+        status.textContent = [...labels, ...values].join(' · ');
+        box.append(grid, checks, actions, status);
+        root.append(box);
+    }
+
+    function render(data) {
+        servers = data.servers || [];
+        root.replaceChildren();
+        for (const entry of data.rules || []) rule(entry, data.states?.[entry.server_id]);
+        add.disabled = !servers.length;
+        save.disabled = false;
+        dirty = false;
+        loaded = true;
+    }
+
+    async function load() {
+        if (dirty && !window.confirm(tr('Discard unsaved edits?', 'ویرایش‌های ذخیره‌نشده کنار گذاشته شوند؟'))) return;
+        try {
+            const res = await fetch(endpoint, {cache: 'no-store'});
+            if (!res.ok) throw new Error();
+            const data = await res.json();
+            render(data);
+            feedback.textContent = data.rules.length ? '' : tr('No recovery rules yet.', 'هنوز قاعده‌ای تعریف نشده است.');
+        } catch {
+            feedback.textContent = tr('Could not load recovery settings.', 'دریافت تنظیمات بازیابی ممکن نیست.');
+        }
+    }
+
+    details.addEventListener('toggle', () => { if (details.open && !loaded) load(); });
+    root.addEventListener('input', () => { dirty = true; });
+    get('xui-recovery-refresh').addEventListener('click', load);
+    add.addEventListener('click', () => {
+        const used = new Set([...root.querySelectorAll('[name="server_id"]')].map(item => Number(item.value)));
+        const server = servers.find(item => !used.has(item.id));
+        if (server) {
+            rule({server_id: server.id, mode: 'observe', join: 'all', duration: 120, cooldown: 1800,
+                notify: 'none', chat_id: '', conditions: [{metric: 'memory_percent', value: 90}]});
+            dirty = true;
+        }
+    });
+    save.addEventListener('click', async () => {
+        const config = [...root.querySelectorAll('fieldset')].map(box => {
+            const get = name => box.querySelector(`[name="${name}"]`).value;
+            return {server_id: Number(get('server_id')), mode: get('mode'), join: get('join'), duration: Number(get('duration')),
+                cooldown: Number(get('cooldown')), notify: get('notify'), chat_id: get('chat_id'),
+                conditions: [...box.querySelectorAll('.xui-recovery-condition')].map(row => ({
+                    metric: row.querySelector('[name="metric"]').value, value: Number(row.querySelector('[name="value"]').value),
+                }))};
+        });
+        if (config.some(entry => entry.mode === 'restart') &&
+            !window.confirm(tr('Enable automatic X-UI restart on the selected servers?', 'ری‌استارت خودکار X-UI برای سرورهای انتخاب‌شده فعال شود؟'))) return;
+        save.disabled = true;
+        try {
+            const res = await fetch(endpoint, {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(config)});
+            const data = await res.json();
+            if (!res.ok) {
+                feedback.textContent = data.error === 'network_requires_confirmation' ?
+                    tr('For restart, combine low network with another condition using AND. Idle traffic alone is ambiguous.',
+                        'برای ری‌استارت، افت شبکه را با یک شرط دیگر و ترکیب «و» قرار دهید.') :
+                    tr('Could not save. Check thresholds, durations and destination.', 'ذخیره نشد. آستانه‌ها، مدت و مقصد را بررسی کنید.');
+                return;
+            }
+            render(data);
+            feedback.textContent = tr('Recovery rules saved.', 'قواعد بازیابی ذخیره شدند.');
+        } catch {
+            feedback.textContent = tr('Could not save recovery rules.', 'ذخیرهٔ قواعد بازیابی ممکن نیست.');
+        } finally {
+            save.disabled = false;
+        }
+    });
+})();
