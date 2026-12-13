@@ -207,7 +207,7 @@ def _consume(socket, server_id, stop):
 
 
 def _connect(server_id, config, stop, *, reader=None):
-    from app import decrypt_server_password
+    from app import app, decrypt_server_password
     from websockets.sync.client import connect
 
     host, username, encrypted_password, panel_type, allow_insecure = config
@@ -215,10 +215,13 @@ def _connect(server_id, config, stop, *, reader=None):
     if allow_insecure or not origin.startswith('https://'):
         return
     url = f'{origin}{prefix}/ws'
-    session = get_xui_cookie_session(
-        host, username, decrypt_server_password(encrypted_password), panel_type,
-        allow_insecure=allow_insecure, cache=False,
-    )
+    # Cookie login reads the DB-backed panel API profile. Release the Flask
+    # session before opening the potentially long-lived socket.
+    with app.app_context():
+        session = get_xui_cookie_session(
+            host, username, decrypt_server_password(encrypted_password), panel_type,
+            allow_insecure=allow_insecure, cache=False,
+        )
     if session is None:
         return
     with session:

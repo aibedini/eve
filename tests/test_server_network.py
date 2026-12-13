@@ -52,12 +52,22 @@ class NetworkRatesTests(unittest.TestCase):
         publish.assert_not_called()
 
     def test_upgrade_uses_prefixed_cookie_route_and_verified_tls(self):
+        from flask import has_app_context
+
         session = requests.Session()
         session.cookies.set('3x-ui', 'example-cookie', domain='panel.example', path='/prefix', secure=True)
+
+        def cookie_login(*args, **kwargs):
+            self.assertTrue(has_app_context())
+            return session
+
+        def consume_socket(*args, **kwargs):
+            self.assertFalse(has_app_context())
+
         with patch('app.decrypt_server_password', return_value='login-password'), \
-             patch.object(xui_live, 'get_xui_cookie_session', return_value=session) as login, \
+             patch.object(xui_live, 'get_xui_cookie_session', side_effect=cookie_login) as login, \
              patch('websockets.sync.client.connect') as connect, \
-             patch.object(xui_live, '_consume') as consume:
+             patch.object(xui_live, '_consume', side_effect=consume_socket) as consume:
             xui_live._connect(1, ('https://panel.example:8443/prefix/', 'user', 'encrypted', 'sanaei', False),
                               threading.Event())
         login.assert_called_once_with('https://panel.example:8443/prefix/', 'user', 'login-password',
