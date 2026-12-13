@@ -19,7 +19,7 @@ import os
 import tempfile
 import unittest
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest import mock
 
@@ -48,7 +48,7 @@ from panel.models import (  # noqa: E402
     WhatsappBotLog,
 )
 from panel.services import lifecycle as lifecycle_service  # noqa: E402
-from panel.services import telemetry_state  # noqa: E402
+from panel.services import depletion_pipeline, telemetry_state  # noqa: E402
 
 GB = 1024 ** 3
 #: A canary destination that cannot reach a human: the point of the test is the
@@ -126,6 +126,7 @@ class PipelineIntegrationTests(unittest.TestCase):
         self.uuid = 'canary-uuid-0001'
         self.service_key = 'eve:%d:%s' % (SERVER_ID, self.uuid)
         self.remaining_gb = 4.0
+        self.expiry_ms = 0
         self.posts = []
         self.gmweb_status = 200
         self.original_inbounds = list(GLOBAL_SERVER_DATA.get('inbounds') or [])
@@ -137,6 +138,7 @@ class PipelineIntegrationTests(unittest.TestCase):
         """The shape X-UI really returns: clients inside the settings JSON."""
         raw = _raw_client(self.uuid, self.email, remaining_gb=self.remaining_gb,
                           comment='canary %s' % CANARY_PHONE)
+        raw['expiryTime'] = self.expiry_ms
         return [{
             'id': 1, 'remark': 'canary', 'enable': True, 'port': 8443,
             'protocol': 'vless',
@@ -170,17 +172,17 @@ class PipelineIntegrationTests(unittest.TestCase):
             return schedulers.fetch_and_update_global_data(
                 force=True, server_ids=[SERVER_ID], periodic=False)
 
-    def _drain(self):
+    def _drain(self, expiry_days=3):
         cfg = {'enabled': True, 'base_url': 'https://gmweb.test', 'api_key': 'k',
                'trigger_low_volume': True, 'trigger_ended': True,
                'trigger_expired': True, 'trigger_near_expiry': True,
                'cooldown_hours': {'ended': 24, 'expired': 24, 'low_volume': 24,
                                   'near_expiry': 24},
-               'send_pace_seconds': 0, 'depletion_expiry_days': 3,
+               'send_pace_seconds': 0, 'depletion_expiry_days': expiry_days,
                'depletion_volume_gb': 2.0}
         monitor = {'filters': {'hide_days': 7},
                    'templates': dict.fromkeys(
-                       ('near_expiry', 'low_volume', 'expired', 'ended'), 'tpl')}
+                       ('soon', 'low', 'expired', 'ended'), 'tpl')}
         with mock.patch.object(messaging, '_get_sms_runtime_settings', lambda: cfg), \
                 mock.patch.object(messaging, '_get_monitor_settings_cached',
                                   lambda _cfg: monitor), \
@@ -197,6 +199,39 @@ class PipelineIntegrationTests(unittest.TestCase):
             return messaging.run_depletion_event_outbox(limit=5, triggered_by='test')
 
     # ---- tests ----------------------------------------------------------------
+    def test_three_day_detection_waits_for_one_day_sms_window(self):
+        now = datetime.now(timezone.utc)
+        self.expiry_ms = int((now + timedelta(days=4)).timestamp() * 1000)
+        self.assertTrue(self._fetch())
+        self.expiry_ms = int((now + timedelta(days=2, hours=23)).timestamp() * 1000)
+        self.assertTrue(self._fetch())
+        event = ServiceNotificationEvent.query.filter_by(state='expiring_soon').one()
+        self.assertEqual(self._drain(expiry_days=1)['deferred'], 1)
+        db.session.refresh(event)
+        self.assertEqual((event.status, event.last_error, event.attempt_count),
+                         ('retry', 'expiry_warning_not_due', 0))
+        due = datetime.fromtimestamp(self.expiry_ms / 1000, timezone.utc).replace(tzinfo=None) - timedelta(days=1)
+        self.assertLess(abs((event.next_attempt_at - due).total_seconds()), 2)
+        self.assertEqual(self.posts, [])
+        event.next_attempt_at = datetime.utcnow() - timedelta(seconds=1)
+        db.session.commit()
+        wait = depletion_pipeline.expiry_warning_wait
+        with mock.patch.object(depletion_pipeline, 'expiry_warning_wait',
+                               side_effect=lambda client, days: wait(client, days, now=due.replace(tzinfo=timezone.utc).timestamp() + 1)):
+            self.assertEqual(self._drain(expiry_days=1)['sent'], 1)
+            self.assertEqual(self._drain(expiry_days=1)['sent'], 0)
+        self.assertEqual(len(self.posts), 1)
+
+    def test_wider_sms_window_does_not_wait_for_dashboard_warning(self):
+        self.expiry_ms = int((datetime.now(timezone.utc) + timedelta(days=5)).timestamp() * 1000)
+        self.assertTrue(self._fetch())
+        self.assertEqual(ServiceObservedState.query.filter_by(service_key=self.service_key).one().last_state, 'active')
+        with mock.patch.object(depletion_pipeline, '_sms_expiry_days', return_value=6):
+            self.assertTrue(self._fetch())
+        event = ServiceNotificationEvent.query.filter_by(service_key=self.service_key).one()
+        self.assertEqual((event.previous_state, event.state, event.status), ('active', 'expiring_soon', 'pending'))
+        self.assertEqual(self._drain(expiry_days=6)['sent'], 1)
+
     def test_active_to_ended_sends_exactly_one_canary_message(self):
         self.assertTrue(self._fetch())
         rows = ServiceObservedState.query.filter_by(service_key=self.service_key).all()

@@ -3842,7 +3842,11 @@ def _sms_depletion_state_still_valid(server_id, email: str, expected_state: str,
 
     observed_states = []
     for client in _cached_snapshot_clients(server_id, email):
-        observed_states.append(_classify_cached_client_state(client, cfg))
+        if expected_state == 'near_expiry':
+            wait = depletion_pipeline.expiry_warning_wait(client, cfg.get('depletion_expiry_days', 3))
+            observed_states.append('near_expiry' if wait == 0 else None)
+        else:
+            observed_states.append(_classify_cached_client_state(client, cfg))
 
     if not observed_states:
         return False, 'account_missing_recheck'
@@ -4072,7 +4076,23 @@ def _deliver_depletion_event_impl(event, *, cfg, templates, cooldown_hours, job_
     if not rows:
         telemetry_state.mark_skipped(event, 'account_missing')
         return 'skipped', False
-    if any(_classify_cached_client_state(row, cfg) != state for row in rows):
+    if state == 'near_expiry':
+        expiry_times = {str(row.get('expiryTimestamp')) for row in rows}
+        waits = [depletion_pipeline.expiry_warning_wait(row, cfg.get('depletion_expiry_days', 3)) for row in rows]
+        if len(expiry_times) != 1:
+            event.attempt_count = max(0, int(event.attempt_count or 0) - 1)
+            telemetry_state.mark_skipped(event, 'expiry_snapshot_conflict', retry_in=180)
+            return 'deferred', False
+        if None in waits:
+            telemetry_state.mark_superseded(event, 'state_changed_before_send')
+            return 'superseded', False
+        if max(waits) > 0:
+            # The dashboard may notice an upcoming expiry before SMS is allowed.
+            # Keep its obligation and wake on the SMS deadline without expending a send attempt.
+            event.attempt_count = max(0, int(event.attempt_count or 0) - 1)
+            telemetry_state.mark_skipped(event, 'expiry_warning_not_due', retry_in=max(waits))
+            return 'deferred', False
+    elif any(_classify_cached_client_state(row, cfg) != state for row in rows):
         telemetry_state.mark_superseded(event, 'state_changed_before_send')
         return 'superseded', False
     valid, reason = _sms_depletion_state_still_valid(

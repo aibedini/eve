@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from datetime import datetime
 
 from panel.services import lifecycle as lifecycle_service
@@ -71,19 +72,41 @@ def legacy_sender_active() -> bool:
 def _as_int(value, default=0):
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
+
+
+def expiry_warning_wait(client, days, *, now=None):
+    """Seconds until the SMS window, or None when a time reminder is invalid."""
+    now = time.time() if now is None else now
+    remaining = _as_int(client.get('expiryTimestamp')) / 1000 - now
+    total = _as_int(client.get('totalGB'))
+    quota_left = _as_int(client.get('remaining_bytes'), None)
+    if quota_left is None or quota_left == -1:
+        quota_left = total - _as_int(client.get('up')) - _as_int(client.get('down'))
+    if remaining <= 0 or not client.get('enable', True) or (total > 0 and quota_left <= 0):
+        return None
+    # Zero keeps the existing "less than a day remaining" setting.
+    return max(0, remaining - max(1, _as_int(days, 3)) * 86400)
+
+
+def _sms_expiry_days():
+    from panel.models import SystemConfig
+
+    value = SystemConfig.query.filter_by(key='sms_depletion_expiry_days').first()
+    return max(0, min(60, _as_int(value.value if value else None, 3)))
 
 
 def observations_from_inbounds(inbounds, *, server_id=None):
     """Build (service_key, state, identity) triples from processed client rows.
 
-    The rows are the ones the snapshot holds, i.e. the output of the ONE canonical
-    calculator, so a transition derived here cannot disagree with the badge the
-    dashboard renders from the same row.
+    Use the processed snapshot for service state. The SMS time window can
+    start before the dashboard changes its active badge.
     """
     observations = []
     seen = set()
+    sms_days = None
+    now = time.time()
     for inbound in (inbounds or ()):
         if not isinstance(inbound, dict):
             continue
@@ -106,6 +129,11 @@ def observations_from_inbounds(inbounds, *, server_id=None):
             state = telemetry_state.observed_dict_from_row(client)
             if not state:
                 continue
+            if state.get('service_state') == 'active' and _as_int(client.get('expiryTimestamp')) > 0:
+                if sms_days is None:
+                    sms_days = _sms_expiry_days()
+                if expiry_warning_wait(client, sms_days, now=now) == 0:
+                    state.update(service_state='expiring_soon', service_state_tag='soon')
             service_key = lifecycle_service.service_key_for_client(
                 sid, client, email=email)
             identity = {
