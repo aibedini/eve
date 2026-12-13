@@ -6935,6 +6935,38 @@ button.sms-center-row:focus-visible { outline: 2px solid var(--primary); outline
 }
 
 .royalty-page .panel-card { margin-bottom: 0; }
+.royalty-idle-view { display: flex; flex-direction: column; gap: 16px; }
+.royalty-idle-view.hidden, .royalty-followup.hidden { display: none; }
+.royalty-followup-tabs, .royalty-followup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.royalty-followup-overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-block: 16px; }
+.royalty-followup-overview > div, .royalty-followup-card {
+    background: var(--bg-dark); border: 1px solid var(--border-color); border-radius: 12px; padding: 12px;
+}
+.royalty-followup-overview span { display: block; color: var(--text-secondary); font-size: .8rem; }
+.royalty-followup-overview strong { display: block; color: var(--text-primary); font-size: 1.5rem; }
+.royalty-followup .royalty-followup-filters { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr); }
+.royalty-followup-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px; margin-block: 12px; }
+.royalty-followup-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.royalty-followup-head > div { min-inline-size: 0; }
+.royalty-followup-head .badge { white-space: normal; text-align: center; }
+.royalty-followup-account { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.royalty-followup-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-block: 12px; }
+.royalty-followup-metrics dd { margin: 2px 0 0; font-size: .875rem; overflow-wrap: anywhere; }
+.royalty-followup-history { border-block-start: 1px solid var(--border-color); padding-block-start: 8px; margin-block-start: 8px; }
+.royalty-followup-history summary { cursor: pointer; color: var(--text-primary); }
+.royalty-followup-messages > div { margin-block: 8px; border-block-start: 1px solid var(--border-color); padding-block-start: 8px; }
+.royalty-followup-body { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; }
+.royalty-followup-card .field-note:empty, .royalty-followup > .field-note:empty { display: none; }
+@media (max-width: 768px) {
+    .royalty-followup-list { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 444px) {
+    .royalty-followup .royalty-followup-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .royalty-followup .royalty-followup-filters .royalty-field-search { grid-column: 1 / -1; }
+    .royalty-followup-overview { gap: 6px; }
+    .royalty-followup-overview > div { padding: 8px; }
+    .royalty-followup-actions .btn { flex: 1 1 auto; }
+}
 
 .royalty-filters {
     display: grid;

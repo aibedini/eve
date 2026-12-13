@@ -4003,6 +4003,9 @@ def _deliver_depletion_event_impl(event, *, cfg, templates, cooldown_hours, job_
     proven live is deferred or superseded, never guessed.
     """
     from app import format_remaining_days, _utc_iso_now  # deferred compatibility exports
+    from panel.services.royalty_followup import FOLLOWUP_SOURCE
+    from panel.routes.templates_api import ROYALTY_FOLLOWUP_TEMPLATES
+    followup = event.source == FOLLOWUP_SOURCE
     sid = int(event.server_id or 0)
     email = (event.client_email or '').strip()
     email_l = email.lower()
@@ -4019,7 +4022,7 @@ def _deliver_depletion_event_impl(event, *, cfg, templates, cooldown_hours, job_
         telemetry_state.mark_skipped(event, 'sms_disabled', retry_in=600)
         return 'deferred', False
     trigger_key = _DEPLETION_TRIGGER_KEYS.get(state)
-    if trigger_key and not cfg.get(trigger_key):
+    if trigger_key and not followup and not cfg.get(trigger_key):
         # An operator-disabled trigger is not a duplicate and not a failure: the
         # transition is real, the operator has asked not to be told about this state
         # yet. It is deferred rather than closed, because closing it would mean the
@@ -4126,7 +4129,7 @@ def _deliver_depletion_event_impl(event, *, cfg, templates, cooldown_hours, job_
     mon = _get_monitor_settings_cached(cfg)
     expired_max_age = int(cfg.get('expired_max_age_days') or 0) or hide_days
     ended_max_age = int(cfg.get('ended_max_age_days') or 0)
-    if state == 'expired' and expired_max_age:
+    if not followup and state == 'expired' and expired_max_age:
         try:
             exp = format_remaining_days(expiry_ts)
             days_ago = abs(int(exp.get('days') or 0))
@@ -4135,7 +4138,7 @@ def _deliver_depletion_event_impl(event, *, cfg, templates, cooldown_hours, job_
         if days_ago > expired_max_age:
             telemetry_state.mark_skipped(event, 'expired_too_old')
             return 'skipped', False
-    if state == 'ended' and ended_max_age:
+    if not followup and state == 'ended' and ended_max_age:
         first = _ended_first_contact(email_l, sid)
         if first and (datetime.utcnow() - first).days > ended_max_age:
             telemetry_state.mark_skipped(event, 'ended_too_old')
@@ -4165,10 +4168,17 @@ def _deliver_depletion_event_impl(event, *, cfg, templates, cooldown_hours, job_
         return 'deferred', False
 
     tpl = (templates.get(SMS_STATE_TO_MONITOR_TPL.get(state)) or '').strip()
+    if followup and state in ROYALTY_FOLLOWUP_TEMPLATES:
+        template_type, default = ROYALTY_FOLLOWUP_TEMPLATES[state]
+        template = NotificationTemplate.query.filter_by(type=template_type, is_active=True, owner_id=None).first()
+        tpl = (template.content or '').strip() if template else default
     if not tpl:
         telemetry_state.mark_skipped(event, 'no_template')
         return 'skipped', False
     mvars = _depletion_event_mvars(event, row, cfg)
+    if followup:
+        mvars.update(email=mvars['user'], remaining_volume=mvars['rem'], remaining_time=mvars['time'],
+                     expiration_date=mvars['date'], server_name=mvars['server'])
     if _template_wants_recommendation(tpl):
         mvars.update(_recommendation_template_vars(
             sid, mvars.get('_sub_id'), email,
@@ -4224,7 +4234,7 @@ def _deliver_depletion_event_impl(event, *, cfg, templates, cooldown_hours, job_
                      _lifecycle_audit(event.service_key, generation,
                                       meta.get('correlationId'), event.observed_at,
                                       last_change_at, idempotency_key=idem,
-                                      eve_notification_id=meta.get('eveNotificationId')))
+                                      eve_notification_id=meta.get('eveNotificationId')), message_text=text_msg)
         if res.get('request_id'):
             telemetry_state.mark_gateway_accepted(
                 event, gateway_request_id=res['request_id'],
@@ -4263,14 +4273,15 @@ def _deliver_depletion_event_impl(event, *, cfg, templates, cooldown_hours, job_
 _MONITOR_SETTINGS_CACHE = {}
 
 
-def _reconcile_accepted_depletion_events(cfg, *, limit=25):
+def _reconcile_accepted_depletion_events(cfg, *, limit=25, source=None):
     """Poll accepted obligations even if writing SmsSendLog previously failed."""
     moment = datetime.utcnow()
-    events = (ServiceNotificationEvent.query
-              .filter_by(status='gateway_accepted')
-              .filter(ServiceNotificationEvent.next_attempt_at <= moment)
-              .order_by(ServiceNotificationEvent.next_attempt_at)
-              .limit(limit).all())
+    query = ServiceNotificationEvent.query.filter_by(status='gateway_accepted').filter(
+        ServiceNotificationEvent.next_attempt_at <= moment,
+    )
+    if source is not None:
+        query = query.filter_by(source=source)
+    events = query.order_by(ServiceNotificationEvent.next_attempt_at).limit(limit).all()
     for event in events:
         state = _reconcile_depletion_request(event, cfg)
         if state == 'confirmed':
@@ -4315,9 +4326,15 @@ def run_depletion_event_outbox(limit: int = 10, *, job_id: str | None = None,
     result = {'claimed': 0, 'sent': 0, 'skipped': 0, 'deferred': 0,
               'superseded': 0, 'failed': 0, 'shadowed': 0, 'stopped': None,
               'triggered_by': triggered_by}
-    if not depletion_pipeline.detection_enabled():
-        return result
+    from panel.services.royalty_followup import FOLLOWUP_SOURCE
+    enabled = depletion_pipeline.detection_enabled()
+    shadow = depletion_pipeline.shadow_mode()
     try:
+        if not enabled and db.session.query(ServiceNotificationEvent.id).filter(
+            ServiceNotificationEvent.source == FOLLOWUP_SOURCE,
+            ServiceNotificationEvent.status.in_((*telemetry_state.CLAIMABLE_STATUSES, telemetry_state.LEASE_STATUS, 'gateway_accepted')),
+        ).first() is None:
+            return result
         _MONITOR_SETTINGS_CACHE.pop('value', None)
         reclaimed = telemetry_state.reclaim_expired_leases()
         if reclaimed:
@@ -4330,16 +4347,18 @@ def run_depletion_event_outbox(limit: int = 10, *, job_id: str | None = None,
         if retired:
             _log_warning('[sms-events] retired %s exhausted notification(s)', retired)
         cfg = _get_sms_runtime_settings()
-        if not depletion_pipeline.shadow_mode():
+        if enabled and not shadow:
             _reconcile_accepted_depletion_events(cfg, limit=limit)
-        events = telemetry_state.claim_events(limit=limit)
+        else:
+            _reconcile_accepted_depletion_events(cfg, limit=limit, source=FOLLOWUP_SOURCE)
+        events = (telemetry_state.claim_events(limit=limit) if enabled else
+                  telemetry_state.claim_events(limit=limit, source=FOLLOWUP_SOURCE))
         result['claimed'] = len(events)
         if not events:
             return result
         mon = _get_monitor_settings_cached(cfg)
         templates = mon.get('templates', {}) if isinstance(mon, dict) else {}
         cooldown_hours = cfg.get('cooldown_hours') or {}
-        shadow = depletion_pipeline.shadow_mode()
         for event in events:
             # Identify the row for the log line WITHOUT trusting the ORM instance. A
             # leased row can be deleted out of band (retention pruning, an operator
@@ -4353,7 +4372,7 @@ def run_depletion_event_outbox(limit: int = 10, *, job_id: str | None = None,
             try:
                 outcome, stop = _deliver_depletion_event(
                     event, cfg=cfg, templates=templates,
-                    cooldown_hours=cooldown_hours, job_id=job_id, shadow=shadow)
+                    cooldown_hours=cooldown_hours, job_id=job_id, shadow=shadow and event.source != FOLLOWUP_SOURCE)
             except Exception:
                 db.session.rollback()
                 _log_warning('[sms-events] delivery failed for %s', label,
@@ -5081,7 +5100,7 @@ def _run_sms_depletion_scan(job_id: str | None = None, triggered_by: str = 'auto
                                           sms_meta.get('correlationId'),
                                           observed_at, last_change_at,
                                           idempotency_key=scan_idem,
-                                          eve_notification_id=sms_meta.get('eveNotificationId')))
+                                          eve_notification_id=sms_meta.get('eveNotificationId')), message_text=text_msg)
         elif res.get('manual_review'):
             _sms_scan_inc('failed')
             _sms_log_row(jid, email_l, sid_norm, server_name, state, recipient,
@@ -5469,7 +5488,7 @@ def _sms_record_scan_decision(job_id, row, lifecycle, state, recipient, status, 
 
 
 def _sms_log_row(job_id, email_l, sid_norm, server_name, state, recipient, status, reason,
-                 gateway_result: dict | None = None, lifecycle: dict | None = None):
+                 gateway_result: dict | None = None, lifecycle: dict | None = None, *, message_text=None):
     """Persist one audit row for the SMS send-log history. Best-effort.
 
     ``lifecycle`` carries the notification identity the message was created from
@@ -5489,6 +5508,7 @@ def _sms_log_row(job_id, email_l, sid_norm, server_name, state, recipient, statu
         row = SmsSendLog(
             email=email_l, server_id=(sid_norm or 0), server_name=(server_name or '')[:255],
             state=state, recipient=_mask_mobile(recipient), status=status,
+            message_text=message_text[:4096] if isinstance(message_text, str) else None,
             reason=(str(reason)[:255] if reason else None), job_id=job_id,
             request_id=(str(gateway_result.get('request_id'))[:128]
                         if gateway_result.get('request_id') else None),

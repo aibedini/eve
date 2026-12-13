@@ -4,7 +4,7 @@
 {% block page_title %}{{ _('Royalty') }}{% endblock %}
 
 {% block header_actions %}
-<button type="button" class="btn btn-primary btn-full-mobile" data-onclick="loadRoyalty()">
+<button type="button" class="btn btn-primary btn-full-mobile" data-onclick="refreshRoyaltyTab()">
     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
     <span class="btn-label">{{ _('Refresh') }}</span>
 </button>
@@ -12,6 +12,55 @@
 
 {% block content %}
 <div class="royalty-page">
+    {% if is_superadmin %}
+    {% set fa = (panel_lang|default('en')) == 'fa' %}
+    <nav class="royalty-followup-tabs" aria-label="{{ 'نماهای وفاداری' if fa else 'Royalty views' }}">
+        <button class="btn btn-primary" type="button" id="royalty-idle-tab" aria-controls="royalty-idle-view" aria-pressed="true">{{ _('Idle Accounts') }}</button>
+        <button class="btn btn-outline" type="button" id="royalty-followup-tab" aria-controls="royalty-followup-view" aria-pressed="false">{{ 'پیگیری تمدید' if fa else 'Renewal follow-up' }}</button>
+    </nav>
+    <section class="panel-card royalty-followup hidden" id="royalty-followup-view" aria-labelledby="royalty-followup-title">
+        <div class="panel-card-header">
+            <div class="header-content">
+                <h2 id="royalty-followup-title">{{ 'پیگیری تمدید' if fa else 'Renewal follow-up' }}</h2>
+                <p class="text-secondary">{{ 'حساب‌هایی که پیامک دریافت کرده‌اند و تمدید تأییدشده‌ای بعد از آن ندارند.' if fa else 'Accounts with a sent SMS and no verified renewal afterward.' }}</p>
+            </div>
+        </div>
+        <div class="royalty-followup-overview">
+            <div><span>{{ 'نیازمند پیگیری' if fa else 'Awaiting renewal' }}</span><strong id="followup-total">—</strong></div>
+            <div><span>{{ 'اعتبار زمانی' if fa else 'Time-based' }}</span><strong id="followup-time">—</strong></div>
+            <div><span>{{ 'حجم مصرفی' if fa else 'Volume-based' }}</span><strong id="followup-volume">—</strong></div>
+        </div>
+        <div class="royalty-filters royalty-followup-filters">
+            <div class="royalty-field">
+                <label for="followup-days">{{ _('Window') }}</label>
+                <select id="followup-days" class="form-select">
+                    <option value="1">{{ _('Today') }}</option>
+                    <option value="7" selected>{{ _('Last 7 days') }}</option>
+                    <option value="30">{{ _('Last 30 days') }}</option>
+                </select>
+            </div>
+            <div class="royalty-field">
+                <label for="followup-state">{{ 'نوع پیگیری' if fa else 'Follow-up type' }}</label>
+                <select id="followup-state" class="form-select">
+                    <option value="all">{{ 'همه' if fa else 'All types' }}</option>
+                    <option value="time">{{ 'اعتبار زمانی' if fa else 'Time-based' }}</option>
+                    <option value="volume">{{ 'حجم مصرفی' if fa else 'Volume-based' }}</option>
+                </select>
+            </div>
+            <div class="royalty-field royalty-field-search">
+                <label for="followup-search">{{ _('Search') }}</label>
+                <input type="search" class="form-input" id="followup-search" maxlength="120" placeholder="{{ 'حساب یا سرور' if fa else 'Account or server' }}">
+            </div>
+        </div>
+        <p class="field-note" id="followup-status" role="status"></p>
+        <div class="royalty-followup-list" id="followup-list"></div>
+        <div class="royalty-inline-actions">
+            <button id="followup-previous" class="btn btn-outline" type="button" disabled>{{ 'قبلی' if fa else 'Previous' }}</button>
+            <button id="followup-next" class="btn btn-outline" type="button" disabled>{{ 'بعدی' if fa else 'Next' }}</button>
+        </div>
+    </section>
+    {% endif %}
+    <div id="royalty-idle-view" class="royalty-idle-view">
     <section class="panel-card royalty-filter-card">
         <div class="panel-card-header">
             <div class="header-content">
@@ -210,12 +259,21 @@
         </div>
     </div>
 </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
 <script nonce="{{ csp_nonce }}">window.EVE_I18N = {{ i18n_catalog('royalty')|tojson }};</script>
 <script src="{{ url_for('static', filename='account-message.js') }}"></script>
+{% if is_superadmin %}<script src="{{ url_for('static', filename='royalty-followup.js') }}" defer></script>{% endif %}
 <script nonce="{{ csp_nonce }}">
+    function refreshRoyaltyTab() {
+        if (document.getElementById('royalty-followup-tab')?.getAttribute('aria-pressed') === 'true') {
+            window.refreshRoyaltyFollowup();
+        } else {
+            loadRoyalty();
+        }
+    }
     const IS_SUPERADMIN = {{ 'true' if is_superadmin else 'false' }};
     const USER_ROLE = "{{ role }}";
     let royaltyData = [];

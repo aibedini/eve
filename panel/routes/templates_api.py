@@ -223,6 +223,13 @@ def get_package_recommendation_template_vars():
 
 
 # channel name → (template type, default content)
+ROYALTY_FOLLOWUP_TEMPLATES = {
+    'near_expiry': ('royalty_followup_near_expiry', 'یادآوری تمدید حساب {user}\nمهلت: {date}'),
+    'expired': ('royalty_followup_expired', 'اعتبار زمانی حساب {user} به پایان رسیده است. برای تمدید اقدام کنید.'),
+    'low_volume': ('royalty_followup_low_volume', 'حجم حساب {user} رو به پایان است. مانده: {rem}'),
+    'ended': ('royalty_followup_ended', 'حجم حساب {user} به پایان رسیده است. برای تمدید اقدام کنید.'),
+}
+
 _CHANNEL_TEMPLATE_MAP = {
     'whatsapp':                (lambda: ACCOUNT_INFO_WHATSAPP_TEMPLATE_TYPE,   lambda: DEFAULT_ACCOUNT_INFO_WHATSAPP_TEMPLATE),
     'sms':                     (lambda: ACCOUNT_INFO_SMS_TEMPLATE_TYPE,        lambda: DEFAULT_ACCOUNT_INFO_SMS_TEMPLATE),
@@ -232,6 +239,8 @@ _CHANNEL_TEMPLATE_MAP = {
     'client_created_sms':      (lambda: CLIENT_CREATED_SMS_TEMPLATE_TYPE,      lambda: DEFAULT_CLIENT_CREATED_SMS_TEMPLATE),
     'renew_whatsapp':          (lambda: RENEW_WHATSAPP_TEMPLATE_TYPE,          lambda: DEFAULT_RENEW_WHATSAPP_TEMPLATE),
     'renew_sms':               (lambda: RENEW_SMS_TEMPLATE_TYPE,               lambda: DEFAULT_RENEW_SMS_TEMPLATE),
+    **{channel: (lambda channel=channel: channel, lambda content=content: content)
+       for channel, content in ROYALTY_FOLLOWUP_TEMPLATES.values()},
 }
 
 
@@ -244,6 +253,7 @@ _TYPE_TO_CHANNEL = {
     CLIENT_CREATED_SMS_TEMPLATE_TYPE: 'client_created_sms',
     RENEW_WHATSAPP_TEMPLATE_TYPE: 'renew_whatsapp',
     RENEW_SMS_TEMPLATE_TYPE: 'renew_sms',
+    **{channel: channel for channel, _ in ROYALTY_FOLLOWUP_TEMPLATES.values()},
 }
 
 
@@ -269,6 +279,7 @@ _ALL_ACCOUNT_INFO_TYPES = (
     ROYALTY_INFO_WHATSAPP_TEMPLATE_TYPE, ROYALTY_INFO_SMS_TEMPLATE_TYPE,
     CLIENT_CREATED_WHATSAPP_TEMPLATE_TYPE, CLIENT_CREATED_SMS_TEMPLATE_TYPE,
     RENEW_WHATSAPP_TEMPLATE_TYPE, RENEW_SMS_TEMPLATE_TYPE,
+    *(channel for channel, _ in ROYALTY_FOLLOWUP_TEMPLATES.values()),
 )
 
 
@@ -375,6 +386,7 @@ def get_account_message_templates():
         'default_client_created_sms_content': DEFAULT_CLIENT_CREATED_SMS_TEMPLATE,
         'default_renew_whatsapp_content': DEFAULT_RENEW_WHATSAPP_TEMPLATE,
         'default_renew_sms_content': DEFAULT_RENEW_SMS_TEMPLATE,
+        'royalty_followup_defaults': {channel: content for channel, content in ROYALTY_FOLLOWUP_TEMPLATES.values()},
         'resellers': resellers,
     })
 
@@ -422,7 +434,8 @@ def create_account_message_template():
     data = request.get_json() or {}
     name = (data.get('name') or '').strip()
     content = (data.get('content') or '').strip()
-    template_type = _account_info_template_type(data.get('channel') or 'whatsapp')
+    channel = str(data.get('channel') or 'whatsapp').strip().lower()
+    template_type = _account_info_template_type(channel)
     if not name or not content:
         return jsonify({'success': False, 'error': 'Name and content are required'}), 400
 
@@ -438,6 +451,9 @@ def create_account_message_template():
                 return jsonify({'success': False, 'error': 'owner_id must refer to a reseller account'}), 400
         except (ValueError, TypeError):
             return jsonify({'success': False, 'error': 'Invalid owner_id'}), 400
+
+    if channel.startswith('royalty_followup_') and owner_id is not None:
+        return jsonify({'success': False, 'error': 'Follow-up SMS templates are global'}), 400
 
     template = NotificationTemplate(
         name=name,

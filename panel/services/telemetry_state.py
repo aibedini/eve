@@ -515,7 +515,7 @@ def event_by_id(event_id):
     return ServiceNotificationEvent.query.filter_by(event_id=str(event_id)).first()
 
 
-def claim_events(limit: int = 5, *, owner=None, now=None) -> list:
+def claim_events(limit: int = 5, *, owner=None, now=None, source=None) -> list:
     """Lease up to 'limit' due events. Two workers never receive the same row.
 
     The claim is one UPDATE guarded by the status it is moving out of, so a
@@ -538,9 +538,10 @@ def claim_events(limit: int = 5, *, owner=None, now=None) -> list:
                                      DURABLE_KINDS)))
                      .filter(or_(ServiceNotificationEvent.next_attempt_at.is_(None),
                                  ServiceNotificationEvent.next_attempt_at <= moment))
-                     .order_by(ServiceNotificationEvent.next_attempt_at,
-                               ServiceNotificationEvent.id)
-                     .limit(limit))
+                     )
+        if source is not None:
+            due_query = due_query.filter(ServiceNotificationEvent.source == source)
+        due_query = due_query.order_by(ServiceNotificationEvent.next_attempt_at, ServiceNotificationEvent.id).limit(limit)
         if db.engine.dialect.name == 'postgresql':
             # Same rows, but locked: a second worker skips them instead of blocking.
             due_query = due_query.with_for_update(skip_locked=True)

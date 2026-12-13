@@ -743,6 +743,9 @@ def edit_client(server_id, inbound_id, email):
         new_total_gb = data.get('totalGB')
         new_expiry_time = data.get('expiryTime')
         new_comment = data.get('comment')
+        sms_opt_out = data.get('sms_opt_out')
+        if sms_opt_out is not None and (type(sms_opt_out) is not bool or (user.role != 'superadmin' and not user.is_superadmin)):
+            return jsonify({"success": False, "error": "Invalid SMS preference"}), 403
     except:
         return jsonify({"success": False, "error": "Invalid data"}), 400
 
@@ -847,6 +850,10 @@ def edit_client(server_id, inbound_id, email):
 
         # Comment can be edited by anyone
         previous_comment = target_client.get('comment')
+        if sms_opt_out is not None:
+            current_comment = previous_comment or ''
+            cleaned = re.sub(r'\s*#\s*nosms(?![\w-])', '', current_comment, flags=re.IGNORECASE).strip()
+            new_comment = (cleaned + ' #nosms').strip() if sms_opt_out else cleaned
         if new_comment is not None:
             target_client['comment'] = new_comment
 

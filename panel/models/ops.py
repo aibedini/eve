@@ -467,9 +467,10 @@ class SmsSendLog(db.Model):
     message_encoding = db.Column(db.String(16))
     unit_count = db.Column(db.Integer)
     character_count = db.Column(db.Integer)
+    message_text = db.Column(db.Text, nullable=True)
     # Lifecycle-generation audit. These are what let an operator answer "was this
     # SMS created before or after the renewal, and did the renewal revoke it?"
-    # without storing the SMS body anywhere else.
+    # from the lifecycle evidence.
     service_key = db.Column(db.String(255), nullable=True, index=True)
     lifecycle_generation = db.Column(db.Integer, nullable=True)
     correlation_id = db.Column(db.String(64), nullable=True, index=True)

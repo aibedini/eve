@@ -1899,6 +1899,7 @@
                         {{ _('Add Template') }}
                     </button>
                 </div>
+                <p class="field-note">{{ 'برای پیامک پیگیری تمدید، یکی از چهار حالت پیگیری را هنگام ساخت قالب انتخاب کنید.' if panel_lang == 'fa' else 'Choose a follow-up SMS channel when creating a template for renewal follow-up.' }}</p>
                 <div class="templates-grid" id="royalty-message-templates-container">
                     <!-- Royalty info templates loaded here -->
                 </div>
@@ -2401,6 +2402,10 @@
                     <option value="sms">SMS</option>
                     <option value="royalty_whatsapp">{{ _('Royalty — WhatsApp') }}</option>
                     <option value="royalty_sms">{{ _('Royalty — SMS') }}</option>
+                    <option value="royalty_followup_near_expiry">{{ 'پیگیری موعد تمدید' if panel_lang == 'fa' else 'Follow-up: renewal due' }}</option>
+                    <option value="royalty_followup_expired">{{ 'پیگیری اتمام زمان' if panel_lang == 'fa' else 'Follow-up: time expired' }}</option>
+                    <option value="royalty_followup_low_volume">{{ 'پیگیری حجم کم' if panel_lang == 'fa' else 'Follow-up: low volume' }}</option>
+                    <option value="royalty_followup_ended">{{ 'پیگیری اتمام حجم' if panel_lang == 'fa' else 'Follow-up: volume exhausted' }}</option>
                     <option value="client_created_whatsapp">{{ _('Client Created — WhatsApp') }}</option>
                     <option value="client_created_sms">{{ _('Client Created — SMS') }}</option>
                     <option value="renew_whatsapp">{{ _('Renew — WhatsApp') }}</option>
@@ -10530,6 +10535,11 @@
     let accountMessageDefaultCcSmsContent = '';
     let accountMessageDefaultRenewWhatsappContent = '';
     let accountMessageDefaultRenewSmsContent = '';
+    let royaltyFollowupDefaults = {};
+    const royaltyFollowupChannels = [
+        'royalty_followup_near_expiry', 'royalty_followup_expired',
+        'royalty_followup_low_volume', 'royalty_followup_ended',
+    ];
     let accountMessageChannelLinks = { telegram_channel: '', whatsapp_channel: '' };
 
     function renderAccountMessagePreviewText(content) {
@@ -10635,6 +10645,7 @@
                 client_created_sms: accountMessageDefaultCcSmsContent,
                 renew_whatsapp: accountMessageDefaultRenewWhatsappContent,
                 renew_sms: accountMessageDefaultRenewSmsContent,
+                ...royaltyFollowupDefaults,
             };
             const newDefault = defaults[channel] || '';
             // Only auto-fill if current content matches another default (user hasn't customised it)
@@ -10664,6 +10675,7 @@
             accountMessageDefaultCcSmsContent = data.default_client_created_sms_content || '';
             accountMessageDefaultRenewWhatsappContent = data.default_renew_whatsapp_content || '';
             accountMessageDefaultRenewSmsContent = data.default_renew_sms_content || '';
+            royaltyFollowupDefaults = data.royalty_followup_defaults || {};
             accountMessageResellers = data.resellers || [];
 
             // Load channel links for preview (from active template endpoint which resolves per-user)
@@ -10732,7 +10744,7 @@
     // Which channels belong to each template group/card
     const GROUP_CHANNELS = {
         account_info:   ['whatsapp', 'sms'],
-        royalty:        ['royalty_whatsapp', 'royalty_sms'],
+        royalty:        ['royalty_whatsapp', 'royalty_sms', ...royaltyFollowupChannels],
         client_created: ['client_created_whatsapp', 'client_created_sms'],
         renew:          ['renew_whatsapp', 'renew_sms'],
     };
@@ -10785,6 +10797,7 @@
             client_created_sms: accountMessageDefaultCcSmsContent,
             renew_whatsapp: accountMessageDefaultRenewWhatsappContent,
             renew_sms: accountMessageDefaultRenewSmsContent,
+            ...royaltyFollowupDefaults,
         };
         return map[channel] || '';
     }
@@ -10829,7 +10842,11 @@
         document.getElementById('account-message-template-modal-title').textContent = _t('Edit Account Message Template');
         document.getElementById('edit-account-message-template-id').value = t.id;
         document.getElementById('account-message-template-name').value = t.name;
-        document.getElementById('account-message-template-channel').value = t.channel || 'whatsapp';
+        const channel = t.channel || 'whatsapp';
+        const channelSelect = document.getElementById('account-message-template-channel');
+        const choices = Object.values(GROUP_CHANNELS).find(group => group.includes(channel)) || [channel];
+        for (const option of channelSelect.options) option.hidden = !choices.includes(option.value);
+        channelSelect.value = channel;
 
         // Inject reseller dropdown
         const existing = document.getElementById('account-msg-reseller-group');

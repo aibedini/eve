@@ -52,6 +52,12 @@ MAPPING = (
     ('panel/services/xui_traffic_view.py', (
         ['tests.test_xui_server_operations'], ['tests.test_server_network'],
     )),
+    ('panel/services/royalty_followup.py', (
+        ['tests.test_royalty_followup'], ['tests.test_sms_lifecycle_invalidation'],
+    )),
+    ('panel/routes/royalty.py', (
+        ['tests.test_royalty_followup'], ['tests.test_i18n_pages', 'tests.test_ui_design_system'],
+    )),
     ('panel/routes/support.py', (
         ['tests.test_support_workspace'], ['tests.test_ui_design_system', 'tests.test_telegram_rotate'],
     )),
