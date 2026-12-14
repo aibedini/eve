@@ -516,6 +516,11 @@ def get_servers_network():
 
     user = db.session.get(Admin, session['admin_id'])
     ids = [server.id for server in get_accessible_servers(user) if not server.hidden]
+    server_id = request.args.get('server_id', type=int)
+    if 'server_id' in request.args:
+        if server_id not in ids:
+            return jsonify(error='Server unavailable'), 404
+        ids = [server_id]
     db.session.commit()
     response = jsonify(collect_network(ids, current_app._get_current_object()))
     response.headers['Cache-Control'] = 'no-store'

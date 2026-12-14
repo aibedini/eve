@@ -32,7 +32,10 @@ def _read_server(server_id, app):
         if error or not status:
             return None, None, 'connection', None
         up, down = status.get('network_up_bps'), status.get('network_down_bps')
-        return up, down, None if up is not None and down is not None else 'unsupported', status.get('machine')
+        machine = dict(status.get('machine') or {})
+        machine.update({key: status[key] for key in ('cpu_percent', 'memory_percent', 'xray_state')
+                        if status.get(key) is not None})
+        return up, down, None if up is not None and down is not None else 'unsupported', machine
 
 
 def _sample(server_id, app):
@@ -152,11 +155,14 @@ def collect_network(server_ids, app):
             if sid not in _scheduled and not 0 <= now - row.get('checked_at', 0) < POLL_SECONDS:
                 _scheduled[sid] = _pool.submit(_sample, sid, app)
     for row in rows:
-        row.pop('machine', None)
-        row.pop('machine_at', None)
+        machine = row.pop('machine', None)
+        machine_at = row.pop('machine_at', None)
         if row['server_id'] in configured:
             row.setdefault('source', 'rest')
         sample = live.get(row['server_id'])
+        if not sample and machine and type(machine_at) in (float, int) and 0 <= now - machine_at <= FRESH_SECONDS:
+            row.update({field: machine.get(field) for field in ('cpu_percent', 'memory_percent', 'xray_state')})
+            row['telemetry_age_seconds'] = now - machine_at
         if sample:
             for field in ('cpu_percent', 'memory_percent', 'xray_state'):
                 row[field] = sample.get(field)

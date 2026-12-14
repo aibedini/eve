@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% set fa = panel_lang == 'fa' %}
+{% set active = server.enabled and not server.hidden %}
+{% block title %}{{ server.name }} · Eve{% endblock %}
+{% block page_title %}{{ 'جزئیات سرور' if fa else 'Server details' }}{% endblock %}
+
+{% block content %}
+<div class="server-workspace" id="server-workspace" data-server-id="{{ server.id }}" data-server-active="{{ 'true' if active else 'false' }}">
+    <header class="server-workspace-header">
+        <a class="server-workspace-back" href="{{ url_for('pages.servers_page') }}">{{ 'بازگشت به سرورها' if fa else 'Back to servers' }}</a>
+        <div class="server-workspace-identity">
+            <div>
+                <h2><bdi>{{ server.name }}</bdi></h2>
+                <p class="text-secondary">#{{ server.id }} · <bdi>{{ server.panel_type|upper }}</bdi>
+                    {% if server_status.get('xui_version') %} · 3X-UI <bdi>{{ server_status.xui_version }}</bdi>{% endif %}
+                    {% if server_status.get('xray_version') %} · Xray <bdi>{{ server_status.xray_version }}</bdi>{% endif %}
+                </p>
+            </div>
+            <div class="server-workspace-badges">
+                <span class="badge {{ 'active' if active else 'warning' }}">{{ ('فعال' if active else 'پایش متوقف') if fa else ('Enabled' if active else 'Monitoring paused') }}</span>
+                <span class="badge" data-workspace-xray data-fallback="{{ server_status.get('xray_state') or '' }}"></span>
+            </div>
+        </div>
+    </header>
+    {% if active %}
+    <nav class="server-workspace-nav" aria-label="{{ 'بخش‌های سرور' if fa else 'Server sections' }}">
+        <a href="#overview" aria-current="page">{{ 'نمای کلی' if fa else 'Overview' }}</a>
+        {% if is_superadmin %}
+        <a href="#traffic">{{ 'ترافیک و مسیرها' if fa else 'Traffic & routes' }}</a>
+        <a href="#nodes">{{ 'نودها' if fa else 'Nodes' }}</a>
+        <a href="#clients">{{ 'کاربران' if fa else 'Clients' }}</a>
+        {% endif %}
+        <a href="#diagnostics">{{ 'عیب‌یابی' if fa else 'Diagnostics' }}</a>
+    </nav>
+    <section id="overview" data-workspace-section aria-labelledby="overview-title">
+        <div class="server-workspace-summary" data-server-network-id="{{ server.id }}">
+            <div>
+                <div class="server-workspace-section-head">
+                    <div><h3 id="overview-title">{{ 'وضعیت فعلی' if fa else 'Current status' }}</h3>
+                    <p class="field-note">{{ 'سرعت کل شبکهٔ سرور، شامل ترافیک خارج از Xray' if fa else 'Total server network speed, including traffic outside Xray' }}</p></div>
+                    <span class="field-note" data-network-state>{{ 'در انتظار داده' if fa else 'Waiting for data' }}</span>
+                </div>
+                <dl class="server-workspace-metrics">
+                    <div><dt>{{ 'ارسال شبکه' if fa else 'Network upload' }}</dt><dd data-network-rate="upload_bps" dir="ltr">—</dd></div>
+                    <div><dt>{{ 'دریافت شبکه' if fa else 'Network download' }}</dt><dd data-network-rate="download_bps" dir="ltr">—</dd></div>
+                    <div><dt>{{ 'کاربران آنلاین' if fa else 'Clients online' }}</dt><dd data-workspace-online>—</dd></div>
+                    <div><dt>{{ 'پردازنده / رم' if fa else 'CPU / memory' }}</dt><dd data-workspace-pressure dir="ltr">—</dd></div>
+                </dl>
+            </div>
+        </div>
+        {% if is_superadmin %}
+        <p class="field-note" data-workspace-live-status></p>
+        <div class="server-workspace-sections" data-workspace-live="overview"></div>
+        {% endif %}
+    </section>
+    {% if is_superadmin %}
+    <section id="traffic" data-workspace-section class="hidden" aria-labelledby="traffic-title">
+        <div class="server-workspace-section-head"><h3 id="traffic-title">{{ 'ترافیک و مسیرها' if fa else 'Traffic & routes' }}</h3>
+            <p class="field-note" data-workspace-live-status></p>
+        </div>
+        <div class="server-traffic" data-workspace-live="traffic"></div>
+    </section>
+    <section id="nodes" data-workspace-section class="hidden" aria-labelledby="nodes-title">
+        <div class="server-workspace-section-head"><div><h3 id="nodes-title">{{ 'نودها' if fa else 'Nodes' }}</h3>
+        <p class="field-note">{{ 'وضعیت نودهای متصل به پنل، تأخیر و توزیع کاربران آنلاین' if fa else 'Connected nodes, their latency and the distribution of online clients' }}</p></div></div>
+        <p class="field-note" data-workspace-live-status></p>
+        <div class="server-workspace-sections" data-workspace-live="nodes"></div>
+    </section>
+    <section id="clients" data-workspace-section class="hidden" aria-labelledby="clients-title">
+        <div class="server-workspace-section-head"><div><h3 id="clients-title">{{ 'کاربران' if fa else 'Clients' }}</h3>
+        <p class="field-note">{{ 'جست‌وجوی حساب‌ها، آخرین فعالیت و مصرف ثبت‌شده' if fa else 'Search accounts, recent activity and recorded usage' }}</p></div></div>
+        <div class="server-workspace-directory" id="server-workspace-directory"></div>
+    </section>
+    {% endif %}
+    <section id="diagnostics" data-workspace-section class="hidden" aria-labelledby="diagnostics-title">
+        <div class="server-workspace-section-head"><div><h3 id="diagnostics-title">{{ 'عیب‌یابی پنل' if fa else 'Panel diagnostics' }}</h3>
+        <p class="field-note">{{ 'قابلیت‌های اعلام‌شدهٔ API و نتیجهٔ بررسی اتصال Eve' if fa else 'Declared API capabilities and the results of Eve’s connection checks' }}</p></div></div>
+        <div class="server-workspace-diagnostics" id="server-workspace-diagnostics"></div>
+    </section>
+    {% else %}
+    <p class="panel-card">{{ 'برای دیدن دادهٔ زنده، سرور را از صفحهٔ سرورها فعال و قابل‌نمایش کنید.' if fa else 'Enable and show this server from the servers page to view live data.' }}</p>
+    {% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+{% if active %}
+<script nonce="{{ csp_nonce }}">window.EVE_I18N = {{ i18n_catalog('servers')|tojson }};</script>
+<script src="{{ url_for('static', filename='server-network.js') }}" nonce="{{ csp_nonce }}" defer></script>
+<script src="{{ url_for('static', filename='server-live-details.js') }}" nonce="{{ csp_nonce }}" defer></script>
+<script src="{{ url_for('static', filename='server-details.js') }}" nonce="{{ csp_nonce }}" defer></script>
+{% endif %}
+{% endblock %}

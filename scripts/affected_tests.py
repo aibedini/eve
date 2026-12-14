@@ -94,6 +94,9 @@ MAPPING = (
     ('static/server-live-details.js', (
         ['tests.test_ui_design_system'], ['tests.test_i18n_pages'],
     )),
+    ('static/server-details.js', (
+        ['tests.test_ui_design_system'], ['tests.test_i18n_pages'],
+    )),
     ('static/server-network.js', (
         ['tests.test_server_network'], ['tests.test_ui_design_system'],
     )),
@@ -337,6 +340,9 @@ MAPPING = (
     ('templates/servers.html', (
         ['tests.test_i18n_pages'],
         ['tests.test_ui_design_system', 'tests.test_renew_ui_state'],
+    )),
+    ('templates/server_details.html', (
+        ['tests.test_i18n_pages', 'tests.test_server_network'], ['tests.test_ui_design_system'],
     )),
     ('templates/admins.html', (
         ['tests.test_i18n_pages'],

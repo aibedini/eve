@@ -1,5 +1,5 @@
 """HTML page-render routes (extracted from app.py)."""
-from flask import Blueprint, redirect, render_template, request, session, url_for
+from flask import Blueprint, abort, redirect, render_template, request, session, url_for
 
 from telegram_xray import find_xray_binary
 
@@ -9,7 +9,7 @@ from panel.models import (
     FAQ, Admin, BankCard, PulseAgent, PulseRun, PulseTemplate, Server, SubAppConfig,
     SystemConfig, get_pulse_settings,
 )
-from panel.routes.common import current_admin, login_required, permission_required
+from panel.routes.common import admin_is_superadmin, current_admin, login_required, permission_required
 from panel.services import subscription_layout, telegram_workspace
 from panel.services.billing import calculate_reseller_price, get_config
 from panel.services.payment_duplicate import duplicate_check_enabled
@@ -88,6 +88,23 @@ def servers_page():
                          admin_username=session.get('admin_username'),
                          is_superadmin=session.get('is_superadmin', False),
                          role=session.get('role', 'admin'))
+
+
+@bp.get('/servers/<int:server_id>/details')
+@permission_required('servers.read')
+def server_details_page(server_id):
+    from app import GLOBAL_SERVER_DATA, get_accessible_servers
+
+    admin = current_admin()
+    server = next((item for item in get_accessible_servers(admin, include_disabled=True)
+                   if item.id == server_id and (admin_is_superadmin(admin) or not item.hidden)), None)
+    if server is None:
+        abort(404)
+    status = next((item for item in GLOBAL_SERVER_DATA.get('servers_status') or []
+                   if str(item.get('server_id')) == str(server_id)), {})
+    return render_template('server_details.html', server=server, server_status=status,
+                           is_superadmin=admin_is_superadmin(admin), role=session.get('role'),
+                           admin_username=admin.username)
 
 
 @bp.route('/monitor')

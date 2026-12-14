@@ -4979,28 +4979,6 @@ html[data-theme="light"] .server-icon {
 .server-network-total .server-network-label { font-size: 0.65rem; }
 .server-network-total .server-network-metric strong { font-size: 0.8rem; white-space: nowrap; }
 
-.server-card .server-api-diagnostics {
-    padding: 8px 10px;
-    border: 1px solid var(--border-color);
-    border-radius: 8px;
-    background: var(--bg-dark);
-    font-size: .8rem;
-}
-.server-card .server-api-diagnostics summary { cursor: pointer; color: var(--text-primary); }
-.server-card .server-api-diagnostics ul { margin: 0; padding: 0; list-style: none; }
-.server-card .server-client-controls { display: flex; flex-wrap: wrap; gap: 6px; margin-block-start: 8px; }
-.server-card .server-client-controls input { inline-size: 100%; min-inline-size: 0; }
-.server-card .server-api-diagnostics bdi { overflow-wrap: anywhere; }
-.server-card .server-client-directory ul { max-block-size: 18rem; overflow-y: auto; }
-.server-card .server-client-row-meta { color: var(--text-secondary); text-align: end; overflow-wrap: anywhere; }
-.server-card .server-live-details h3 { color: var(--text-primary); margin: 12px 0 2px; font-size: .8rem; }
-.server-card .server-live-details ul { max-block-size: 14rem; overflow-y: auto; }
-@media (max-width: 600px) {
-    .server-card .server-live-details ul { max-block-size: 19rem; }
-}
-.server-card .server-client-directory li > bdi,
-.server-card .server-live-details li > bdi { flex: 0 0 42%; min-inline-size: 0; }
-.server-card .server-live-details li > span { text-align: end; overflow-wrap: anywhere; white-space: pre-line; }
 .xui-recovery { margin-block-end: 16px; }
 .xui-recovery-events, .xui-recovery-event-checks { list-style: none; padding: 0; }
 .xui-recovery-events { display: grid; gap: 10px; margin-block: 12px; }
@@ -5020,14 +4998,6 @@ html[data-theme="light"] .server-icon {
 }
 @media (max-width: 444px) {
     .xui-recovery-grid, .xui-recovery-condition { grid-template-columns: minmax(0, 1fr); }
-}
-.server-card .server-api-diagnostics li {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding-block: 5px;
-    border-block-start: 1px solid var(--border-color);
 }
 .servers-section .server-header { flex-direction: row; align-items: center; }
 .servers-section .server-meta { gap: 6px; }
@@ -7956,3 +7926,188 @@ html[data-theme="light"] .subscription-page .sub-platform-tabs button:not(.activ
 .panel-search-result strong, .panel-search-result small { display: block; }
 .panel-search-result small, .panel-search-empty { color: var(--text-secondary); }
 .panel-search-empty { padding: 1rem; }
+.server-workspace { max-inline-size: 1320px; margin-inline: auto; min-inline-size: 0; }
+.server-workspace-header { padding-block: 4px 18px; }
+.server-workspace-back { display: inline-flex; align-items: center; min-block-size: 44px; color: var(--text-secondary); }
+.server-workspace-identity, .server-workspace-section-head, .server-workspace-table-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px 18px; flex-wrap: wrap;
+}
+.server-workspace-identity h2 { font-size: clamp(1.7rem, 3vw, 2.45rem); line-height: 1.15; overflow-wrap: anywhere; }
+.server-workspace-identity p { margin-block: 6px 0; }
+.server-workspace-badges { display: flex; flex-wrap: wrap; gap: 8px; }
+.server-workspace-badges .badge { background: var(--bg-card); border: 1px solid var(--border-color); color: var(--text-primary); }
+.server-workspace-badges .badge.active { color: var(--success); }
+.server-workspace-badges .badge.warning { color: var(--warning); }
+.server-workspace-nav {
+    display: flex; flex-wrap: wrap; gap: 6px 8px; border-block-end: 1px solid var(--border-color);
+    margin-block-end: 20px; padding-block-end: 8px;
+}
+.server-workspace-nav a { display: inline-flex; align-items: center; min-block-size: 44px; padding-inline: 14px; border-radius: 8px; color: var(--text-secondary); text-decoration: none; }
+.server-workspace-nav a[aria-current], .server-workspace-nav a:hover { background: var(--bg-card-hover); color: var(--text-primary); }
+.server-workspace-summary, .server-workspace-table { background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 12px; min-inline-size: 0; }
+.server-workspace-summary, .server-workspace-table-header, .server-workspace-directory .server-workspace-table, .server-workspace-diagnostics .server-workspace-table { padding: 16px; }
+.server-workspace-summary .server-workspace-section-head { margin: 0; }
+.server-workspace-section-head { margin-block: 0 12px; }
+.server-workspace-section-head h3 { font-size: 1.25rem; line-height: 1.35; }
+.server-workspace-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 8px; margin: 16px 0 0; }
+.server-workspace-metrics > div { background: var(--bg-dark); border: 1px solid var(--border-color); padding: 12px; border-radius: 8px; }
+.server-workspace-metrics dt { color: var(--text-secondary); font-size: .85rem; }
+.server-workspace-metrics dd { margin: 3px 0 0; font-size: clamp(1.12rem, 2.5vw, 1.65rem); font-variant-numeric: tabular-nums; font-weight: 650; overflow-wrap: anywhere; }
+.server-workspace [data-workspace-live-status]:not(:empty) { margin-block: 12px; }
+.server-workspace-sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.server-workspace-table h4 { font-size: 1rem; line-height: 1.4; }
+.server-workspace-table ul { padding: 0; margin: 0; list-style: none; }
+.server-workspace-table li {
+    display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: baseline; gap: 8px 14px;
+    padding: 10px 16px; border-block-start: 1px solid var(--border-color); overflow-wrap: anywhere;
+}
+.server-workspace-table li > :last-child { justify-self: end; text-align: end; white-space: pre-line; font-variant-numeric: tabular-nums; }
+.server-workspace-table .server-client-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-block-end: 12px; }
+.server-workspace-table .server-client-controls input { flex: 1 1 220px; min-inline-size: 0; }
+.server-workspace-table .btn, .server-card-details-link { min-block-size: 44px; }
+.server-workspace-table > .btn { margin-block-start: 12px; }
+.server-card-details-link { display: flex; justify-content: center; margin-block: 10px; }
+@media (max-width: 760px) {
+    .server-workspace-sections { grid-template-columns: minmax(0, 1fr); }
+    .server-workspace-nav a { padding-inline: 9px; }
+    .server-workspace-table li { padding-inline: 12px; }
+}
+@media (max-width: 420px) {
+    .server-workspace-directory li { grid-template-columns: minmax(0, 1fr); }
+    .server-workspace-directory li > :last-child { justify-self: start; text-align: start; }
+}
+
+.server-traffic, .server-traffic-balancers { display: grid; gap: 16px; min-inline-size: 0; }
+.server-traffic { gap: 24px; }
+.server-traffic-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(345px, 100%), 1fr));
+    gap: 14px;
+    align-items: start;
+}
+.server-traffic-card {
+    --traffic-route-color: var(--primary);
+    min-inline-size: 0;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    background: var(--bg-card);
+    overflow-wrap: anywhere;
+}
+.server-traffic-outbound { --traffic-route-color: var(--success); }
+.server-traffic-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+}
+.server-traffic-summary > .server-traffic-card { padding-block-end: 10px; }
+.server-traffic-card-head { padding: 14px 16px; }
+.server-traffic-balancers > .server-traffic-card-head { padding: 0; }
+.server-traffic-card-head h4 { font-size: 1.06rem; margin: 0; }
+.server-traffic-card-head p { margin-block: 4px 0; }
+.server-traffic-line {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 4px 12px;
+    flex-wrap: wrap;
+    min-inline-size: 0;
+}
+.server-traffic-total {
+    margin-inline: 12px;
+    padding: 12px;
+    border-inline-start: 3px solid var(--traffic-route-color);
+    border-radius: 8px;
+    background: var(--bg-dark);
+    display: grid;
+    gap: 9px;
+}
+.server-traffic-total strong, .server-traffic-ranking h5 { font-size: .83rem; }
+.server-traffic-rates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; margin: 0; }
+.server-traffic-rates dt { color: var(--text-secondary); font-size: .75rem; }
+.server-traffic-rates dd {
+    margin: 0;
+    text-align: left;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+    font-size: .84rem;
+}
+[dir="rtl"] .server-traffic-rates dd { text-align: right; }
+.server-traffic-total > .server-traffic-rates dd { font-size: clamp(1.08rem, 2.2vw, 1.45rem); }
+.server-traffic-average { display: grid; gap: 4px; font-size: .75rem; color: var(--text-secondary); }
+.server-traffic-total .server-traffic-average { border-block-start: 1px solid var(--border-color); padding-block-start: 8px; }
+.server-traffic-average .server-traffic-rates dd { font-weight: 500; font-size: .79rem; }
+.server-traffic-ranking { margin: 14px 16px 3px; }
+.server-traffic-ranking h5, .server-traffic-balancer h5, .server-traffic-balancer h6 { margin: 0; }
+.server-traffic-list { margin: 0; padding: 0; list-style: none; }
+.server-traffic-route, .server-traffic-member {
+    display: grid;
+    gap: 6px;
+    padding: 10px 16px;
+    border-block-start: 1px solid var(--border-color);
+}
+.server-traffic-route > .server-traffic-line, .server-traffic-member > bdi { font-size: .88rem; font-weight: 650; }
+.server-traffic-leader strong { color: var(--text-primary); }
+.server-traffic-route-measurements {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+    gap: 6px 12px;
+}
+.server-traffic-route-measurements > div { display: grid; align-content: start; gap: 4px; }
+.server-traffic-share-value { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.server-traffic-bar {
+    display: block;
+    inline-size: 100%;
+    block-size: 5px;
+    appearance: none;
+    border: 0;
+    border-radius: 99px;
+    overflow: hidden;
+    background: var(--bg-card-hover);
+}
+.server-traffic-bar::-webkit-progress-bar { background-color: var(--bg-card-hover); }
+.server-traffic-bar::-webkit-progress-value { background-color: var(--traffic-route-color); border-radius: 99px; }
+.server-traffic-bar::-moz-progress-bar { background-color: var(--traffic-route-color); border-radius: 99px; }
+.server-traffic-disclosure > summary {
+    cursor: pointer;
+    align-content: center;
+    min-block-size: 44px;
+    padding-inline: 16px;
+    color: var(--text-secondary);
+    font-weight: 600;
+    font-size: .86rem;
+}
+.server-traffic-card > .server-traffic-disclosure, .server-traffic > .server-traffic-disclosure {
+    border-block-start: 1px solid var(--border-color);
+}
+.server-traffic-empty { margin: 0; padding: 14px 16px; color: var(--text-secondary); }
+.server-traffic-limit { margin: 0; padding: 6px 16px 10px; }
+.server-traffic-balancer { padding: 12px 16px 0; }
+.server-traffic-balancer h5 { font-size: .98rem; }
+.server-traffic-balancer h6 { margin-block-start: 12px; padding-block-end: 6px; font-size: .82rem; }
+.server-traffic-state {
+    font-size: .75rem;
+    color: var(--text-secondary);
+    background: var(--bg-dark);
+    border-radius: 6px;
+    padding: 3px 7px;
+}
+.server-traffic-config { display: grid; gap: 6px; margin: 8px 0 0; }
+.server-traffic-config > div, .server-traffic-member {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr);
+    align-items: baseline;
+    gap: 8px 12px;
+}
+.server-traffic-config dt { color: var(--text-secondary); font-size: .79rem; }
+.server-traffic-config dd { margin: 0; font-size: .83rem; }
+.server-traffic-member { padding-inline: 0; }
+.server-traffic-balancer > p { padding-block-end: 10px; }
+@media (min-width: 521px) and (max-width: 980px) {
+    .server-traffic-total > .server-traffic-rates dd { font-size: 1.03rem; }
+}
+@media (max-width: 520px) {
+    .server-traffic-summary { gap: 8px; }
+    .server-traffic-summary .server-traffic-card-head { padding: 10px; }
+    .server-traffic-total { margin-inline: 5px; padding: 7px; }
+    .server-traffic-total > .server-traffic-rates { grid-template-columns: minmax(0, 1fr); }
+    .server-traffic-route-measurements .server-traffic-rates { gap: 5px; }
+}

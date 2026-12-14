@@ -59,7 +59,7 @@
         const now = Date.now() / 1000;
         const recent = receivedAt && now - receivedAt <= 15;
         document.querySelectorAll('[data-server-network-id]').forEach(box => {
-            if (!box.firstChild) box.append(createMeter());
+            if (!box.firstElementChild) box.append(createMeter());
             const row = samples.get(String(box.dataset.serverNetworkId));
             const age = row ? row.age_seconds + now - receivedAt : null;
             const fresh = Boolean(box.dataset.networkDisabled !== 'true' && recent && row?.fresh && age <= 15);
@@ -70,16 +70,33 @@
             else if (row?.sampled_at) state = text('Network data is stale');
             else if (row?.error === 'connection' || !recent && receivedAt) state = text('Network connection unavailable');
             if (fresh && row.source) state += row.source === 'websocket' ? ' · WebSocket' : ' · REST';
-            paintMeter(box.firstChild, row, fresh, state);
+            paintMeter(box.firstElementChild, row, fresh, state);
             const elapsed = now - receivedAt;
             const enabled = box.dataset.networkDisabled !== 'true';
             const live = enabled && row?.telemetry_age_seconds + elapsed <= 8;
             const health = box.querySelector('[data-network-health]');
             const stats = [];
-            if (live && Number.isFinite(row?.cpu_percent)) stats.push(`CPU ${row.cpu_percent}%`);
-            if (live && Number.isFinite(row?.memory_percent)) stats.push(`RAM ${row.memory_percent}%`);
-            health.textContent = stats.join(' · ');
-            health.classList.toggle('hidden', !stats.length);
+            const percent = value => live && Number.isFinite(value) ? `${Number(value.toFixed(1))}%` : '—';
+            if (live && Number.isFinite(row?.cpu_percent)) stats.push(`CPU ${percent(row.cpu_percent)}`);
+            if (live && Number.isFinite(row?.memory_percent)) stats.push(`RAM ${percent(row.memory_percent)}`);
+            if (health) {
+                health.textContent = stats.join(' · ');
+                health.classList.toggle('hidden', !stats.length);
+            }
+            const workspace = box.closest('.server-workspace');
+            if (workspace) {
+                const count = enabled && Number.isFinite(row?.online_age_seconds) && row.online_age_seconds + elapsed <= 12
+                    ? row.online_count : null;
+                workspace.querySelector('[data-workspace-online]').textContent = count ?? '—';
+                workspace.querySelector('[data-workspace-pressure]').textContent =
+                    `${percent(row?.cpu_percent)} / ${percent(row?.memory_percent)}`;
+                const engine = workspace.querySelector('[data-workspace-xray]');
+                const current = live && row?.xray_state;
+                const value = current || engine.dataset.fallback;
+                engine.textContent = value ? `Xray: ${value}${current ? '' : ' · ' + (document.documentElement.lang === 'fa' ? 'آخرین وضعیت' : 'Last known')}` : '';
+                engine.classList.toggle('hidden', !value);
+                engine.classList.toggle('active', value === 'running' && Boolean(current));
+            }
 
             const card = box.closest('.server-card');
             const online = card?.querySelector('[data-online-base]');
@@ -115,7 +132,9 @@
         controller = new AbortController();
         const timeout = setTimeout(() => controller?.abort(), 10000);
         try {
-            const response = await fetch('/api/servers/network', {cache: 'no-store', signal: controller.signal});
+            const server = document.getElementById('server-workspace')?.dataset.serverId;
+            const path = '/api/servers/network' + (server ? '?server_id=' + encodeURIComponent(server) : '');
+            const response = await fetch(path, {cache: 'no-store', signal: controller.signal});
             if (response.status === 401 || response.status === 403 || response.redirected) {
                 stopped = true;
                 throw new Error('session');

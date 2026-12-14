@@ -287,6 +287,14 @@ class NetworkAccessTests(unittest.TestCase):
         self.assertEqual(response.headers['Cache-Control'], 'no-store')
         self.assertEqual(accessible.call_args.args[0].id, admin.id)
         self.assertEqual(collect.call_args.args[0], [1])
+        collect.reset_mock()
+        with patch('app.get_accessible_servers', return_value=rows), patch.object(network, 'collect_network', collect):
+            self.assertEqual(client.get('/api/servers/network?server_id=1').status_code, 200)
+            collect.assert_called_once()
+            self.assertEqual(collect.call_args.args[0], [1])
+            for server_id in ('2', '999', 'invalid'):
+                self.assertEqual(client.get('/api/servers/network?server_id=' + server_id).status_code, 404)
+            self.assertEqual(collect.call_count, 1)
 
 
 if __name__ == '__main__':
