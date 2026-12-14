@@ -595,6 +595,29 @@ class RenewEnableTests(unittest.TestCase):
         self.assertTrue(verify.get('ok'))
         self.assertTrue((verify.get('observed') or {}).get('enable'))
 
+    def test_enable_timeout_does_not_skip_reset_or_finalization(self):
+        future = int(time.time() * 1000) + 5 * DAY_MS
+        self._seed_cache(_raw_client(expiry=future, total=5 * GB, enable=False))
+        calls = []
+
+        def reset(*args):
+            calls.append('reset')
+            return True, {}, None
+
+        def enable(*args, **kwargs):
+            calls.append('enable')
+            return False, None, 'Read timed out'
+
+        self.v3_enable.side_effect = enable
+        with mock.patch.object(app_module, 'v3_reset_client', side_effect=reset):
+            response = self._renew(mode='custom', days=30, volume=10, free=True, reset_traffic=True)
+
+        self.assertEqual(calls[:2], ['reset', 'enable'])
+        payload = response.get_json()
+        self.assertTrue(payload['config_applied'], payload)
+        self.assertTrue(payload['business_finalized'], payload)
+        self.assertEqual(self.v3_update.call_count, 1)
+
     def test_an_applied_renewal_with_a_disabled_client_is_pending_not_a_failure(self):
         """The panel accepted the config, the client is still disabled: PENDING.
 

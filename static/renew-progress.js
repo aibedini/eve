@@ -29,7 +29,7 @@
         cancelSubmittingNote: ['Waiting for the server to register the request.', 'در انتظار ثبت درخواست روی سرور.'],
         undoVerifyingNote: ['The server is processing this renewal. Undo becomes available once the result is verified.', 'سرور در حال پردازش تمدید است. پس از تأیید نتیجه، امکان برگشت بررسی می‌شود.'],
         undoUnavailableNote: ['EVE cannot verify a safe rollback for this renewal.', 'ایو نمی‌تواند برگشت امن این تمدید را تأیید کند.'],
-        undoResetNote: ['This renewal reset the traffic counters. The previous usage cannot be restored automatically.', 'این تمدید شمارندهٔ مصرف را صفر کرد. مصرف قبلی خودکار قابل بازیابی نیست.'],
+        undoResetNote: ['This renewal requested a traffic reset. If it was applied, previous usage cannot be restored automatically.', 'در این تمدید ریست مصرف درخواست شده است. اگر انجام شده باشد، مصرف قبلی خودکار قابل بازیابی نیست.'],
         jobCancelledBody: ['The renewal was stopped before the server applied any changes.', 'تمدید قبل از اعمال تغییر روی سرور لغو شد.'],
         jobRevokedBody: ['The previous account settings were restored and verified.', 'تنظیمات قبلی اکانت بازیابی و تأیید شد.'],
         jobRevokingBody: ['The reversal has not been verified. Use Undo renewal to check again.', 'برگشت هنوز تأیید نشده است. برای بررسی دوباره، «برگشت تمدید» را بزنید.'],

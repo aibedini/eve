@@ -2529,13 +2529,6 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                 # message must use the clean email — otherwise find_client returns
                 # client_not_found and the message shows the old spaced email.
                 email = _v3_sanitize_email(email)
-                enabled, _er, enable_error = v3_enable_client(
-                    server, session_obj, email, target_client,
-                    capabilities=caps,
-                )
-                if not enabled:
-                    errors.append(f"v3 enable: {enable_error}")
-                    break
                 resp = _SyntheticOK()
             elif _is_shadowsocks_no_id:
                 # Shadowsocks clients have no UUID — use full inbound update instead.
@@ -2643,6 +2636,14 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                 _intent_context['mutation_evidence'] = _mutation_evidence
                 prepare_client_operation_expected(client_operation, _expected_intent,
                                                   context=_intent_context)
+                if _is_v3:
+                    # A depleted client needs its requested reset before enable.
+                    # An enable timeout must still reach read-back and finalization.
+                    enabled, _enable_response, enable_error = v3_enable_client(
+                        server, session_obj, email, target_client, capabilities=caps)
+                    if not enabled:
+                        app.logger.warning("Renew activation enable failed (trace=%s, server_id=%s): %s",
+                                           renewal_trace_id, server.id, enable_error)
                 # Build copyable success text (dynamic template)
                 now_utc = datetime.utcnow()
 
