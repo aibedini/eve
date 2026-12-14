@@ -72,7 +72,50 @@ pub async fn run_link(
     let mut window_start = Instant::now();
     let mut window_start_iso = crate::model::utc_now_iso();
     let mut last_icmp = Instant::now() - Duration::from_secs(3600);
-    let mut last_service = Instant::now() - Duration::from_secs(3600);
+    for service in &link.profile.service_targets {
+        let target = ServiceTarget {
+            name: service.name.clone(),
+            host: service.host.clone(),
+            port: service.port,
+            tls: service.tls,
+            http_get: service.tls,
+            socks5_port: service.socks5_port,
+            path: service.path.clone().unwrap_or_else(|| "/".into()),
+            sample_bytes: service.sample_bytes,
+        };
+        let service_sink = sink.clone();
+        let mut service_shutdown = shutdown.clone();
+        let link_id = link.link_id;
+        let mut tick = tokio::time::interval(Duration::from_secs(service.interval_sec.max(5)));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = service_shutdown.changed() => break,
+                    _ = tick.tick() => {}
+                }
+                let result = tokio::select! {
+                    _ = service_shutdown.changed() => break,
+                    result = service::probe(&target, Duration::from_secs(5)) => result,
+                };
+                let item = TelemetryItem::ServiceProbe(ServiceProbeRec {
+                    link_id,
+                    target_name: target.name.clone(),
+                    sampled_at: crate::model::utc_now_iso(),
+                    ok: result.ok,
+                    tcp_ms: result.tcp_ms,
+                    tls_ms: result.tls_ms,
+                    http_status: result.http_status,
+                    response_ms: result.response_ms,
+                    download_mbps: result.download_mbps,
+                    error_class: result.error_class,
+                });
+                if service_sink.send(item).await.is_err() {
+                    break;
+                }
+            }
+        });
+    }
 
     loop {
         // Jittered send interval: uniform [0.5T, 1.5T] (§5).
@@ -160,41 +203,6 @@ pub async fn run_link(
                 .await;
         }
 
-        // Service targets per profile.
-        if !link.profile.service_targets.is_empty()
-            && last_service.elapsed()
-                >= Duration::from_secs(
-                    link.profile
-                        .service_targets
-                        .iter()
-                        .map(|t| t.interval_sec)
-                        .min()
-                        .unwrap_or(30),
-                )
-        {
-            last_service = Instant::now();
-            for t in &link.profile.service_targets {
-                let target = ServiceTarget {
-                    name: t.name.clone(),
-                    host: t.host.clone(),
-                    port: t.port,
-                    tls: t.tls,
-                    http_get: t.tls,
-                };
-                let r = service::probe(&target, Duration::from_secs(5)).await;
-                let _ = sink
-                    .send(TelemetryItem::ServiceProbe(ServiceProbeRec {
-                        link_id: link.link_id,
-                        target_name: t.name.clone(),
-                        ok: r.ok,
-                        tcp_ms: r.tcp_ms,
-                        tls_ms: r.tls_ms,
-                        http_status: r.http_status,
-                        error_class: r.error_class,
-                    }))
-                    .await;
-            }
-        }
     }
 }
 
@@ -280,9 +288,12 @@ mod tests {
 
     fn test_link() -> LinkConfig {
         LinkConfig {
+            local_address: None,
+            peer_id: None,
             link_id: 3,
             name: "t".into(),
             peer: crate::model::PeerInfo {
+                pubkey: None,
                 name: "p".into(),
                 address: "127.0.0.1".into(),
                 port: 44818,

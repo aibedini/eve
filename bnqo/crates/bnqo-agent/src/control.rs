@@ -87,11 +87,11 @@ impl ControlState {
         }
     }
 
-    pub fn persist_executed(&self, state_dir: &Path) {
+    pub fn persist_executed(&self, state_dir: &Path) -> std::io::Result<()> {
         let ids: Vec<&String> = self.executed_order.iter().collect();
-        if let Ok(raw) = serde_json::to_string(&ids) {
-            let _ = std::fs::write(state_dir.join("executed_jobs.json"), raw);
-        }
+        let temporary = state_dir.join("executed_jobs.tmp");
+        std::fs::write(&temporary, serde_json::to_vec(&ids)?)?;
+        std::fs::rename(temporary, state_dir.join("executed_jobs.json"))
     }
 }
 
@@ -200,6 +200,9 @@ pub fn validate_job(
         return Err(JobRejection::Duplicate);
     }
     Ok(ValidatedJob {
+        signed: raw.clone(),
+        config_version: raw.get("config_version").and_then(Value::as_u64).unwrap_or(0),
+        expires_at,
         job_id,
         job_type,
         params: raw.get("params").cloned().unwrap_or(Value::Null),

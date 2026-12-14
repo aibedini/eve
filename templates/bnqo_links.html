@@ -10,7 +10,7 @@
   'token_title': 'Install command', 'token_warning': 'This command is shown only once. Store it somewhere safe before closing.',
   'copy': 'Copy', 'copied': 'Copied.', 'close': 'Close', 'create': 'Create',
   'token_role': 'Server location', 'token_ttl': 'Install command expires after (minutes)',
-  'iran_role': 'Iran', 'outside_role': 'Outside Iran', 'relay_role': 'Relay',
+  'iran_role': 'Iran entry', 'outside_role': 'Foreign outbound', 'relay_role': 'Iran outbound',
   'links': 'Monitored server pairs', 'links_help': 'Each pair measures the connection in both directions. Open a row to see its history and charts.',
   'create_link': 'Add server pair', 'link_col': 'Pair name', 'endpoints': 'Servers',
   'dir_ab': 'A → B', 'dir_ba': 'B → A', 'status': 'Overall status', 'last_data': 'Last reading',
@@ -19,9 +19,10 @@
   'confirm_delete': 'Delete this link and its history?',
   'page_intro': 'Find out whether trouble starts on the connection between your servers. This page measures that path continuously; Pulse config tests show whether an individual VPN config works.',
   'setup_title': 'Start monitoring in three steps',
-  'setup_agent': 'Install monitors', 'setup_agent_help': 'Create an install command for each server and run it once in Iran and once abroad.',
-  'setup_pair': 'Pair the servers', 'setup_pair_help': 'Select the two installed monitors and give their connection a name.',
-  'setup_review': 'Read the results', 'setup_review_help': 'Check each direction separately, then open a pair for charts and history.',
+  'sample_stale': 'Sample is stale', 'net_no_sample': 'Waiting for first network sample', 'rx_live': 'RX', 'tx_live': 'TX',
+  'setup_agent': 'Install the agent on each network server', 'setup_agent_help': 'Create a separate install command for each Iran entry, Iran outbound and foreign outbound server. Run each command on its matching server.',
+  'setup_pair': 'Add the two links on a client path', 'setup_pair_help': 'Pair the Iran entry with its Iran outbound, then pair that outbound with the foreign outbound. Put the entry first on the domestic link.',
+  'setup_review': 'Choose interfaces and read the results', 'setup_review_help': 'Open each pair and use Path and test settings. Enter the interface and path IP for each end, then check live traffic and run the optional capacity test.',
   'metrics_title': 'What the measurements mean',
   'loss_help': 'Packet loss: the percentage of probes that did not arrive. Higher means a less reliable path.',
   'rtt_help': 'RTT: the round-trip time for a probe. Higher means more delay.',
@@ -50,7 +51,7 @@
   'token_title': 'دستور نصب', 'token_warning': 'این دستور فقط یک‌بار نمایش داده می‌شود؛ قبل از بستن آن را ذخیره کنید.',
   'copy': 'کپی', 'copied': 'کپی شد.', 'close': 'بستن', 'create': 'ساخت',
   'token_role': 'محل سرور', 'token_ttl': 'اعتبار دستور نصب (دقیقه)',
-  'iran_role': 'ایران', 'outside_role': 'خارج از ایران', 'relay_role': 'سرور واسط',
+  'iran_role': 'ورودی ایران', 'outside_role': 'اوتباند خارج', 'relay_role': 'اوتباند ایران',
   'links': 'جفت‌سرورهای تحت پایش', 'links_help': 'هر جفت، کیفیت ارتباط را در هر دو جهت می‌سنجد. برای دیدن تاریخچه و نمودار، ردیف آن را باز کنید.',
   'create_link': 'افزودن جفت‌سرور', 'link_col': 'نام جفت', 'endpoints': 'سرورها',
   'dir_ab': 'از الف به ب', 'dir_ba': 'از ب به الف', 'status': 'وضعیت کلی', 'last_data': 'آخرین اندازه‌گیری',
@@ -59,9 +60,10 @@
   'confirm_delete': 'این لینک و تاریخچه‌اش حذف شود؟',
   'page_intro': 'اینجا می‌بینید مشکل از ارتباط بین سرورهاست یا نه. این صفحه مسیر شبکه را به‌صورت مداوم می‌سنجد؛ تست کانفیگ در Pulse نشان می‌دهد خود کانفیگ VPN کار می‌کند یا نه.',
   'setup_title': 'شروع پایش در سه مرحله',
-  'setup_agent': 'نصب ابزار پایش', 'setup_agent_help': 'برای هر سرور دستور نصب بسازید و آن را یک‌بار روی سرور ایران و یک‌بار روی سرور خارج اجرا کنید.',
-  'setup_pair': 'جفت‌کردن سرورها', 'setup_pair_help': 'دو ابزار نصب‌شده را انتخاب کنید و برای ارتباطشان نام بگذارید.',
-  'setup_review': 'دیدن نتیجه', 'setup_review_help': 'وضعیت هر جهت را جداگانه ببینید و برای نمودار و تاریخچه، جفت‌سرور را باز کنید.',
+  'sample_stale': 'نمونه قدیمی', 'net_no_sample': 'در انتظار اولین نمونه شبکه', 'rx_live': 'دریافت', 'tx_live': 'ارسال',
+  'setup_agent': 'نصب Agent روی هر سرور شبکه', 'setup_agent_help': 'برای هر ورودی ایران، اوتباند ایران و اوتباند خارج دستور جدا بسازید و آن را روی سرور مربوط اجرا کنید.',
+  'setup_pair': 'افزودن دو لینک مسیر مشتری', 'setup_pair_help': 'ورودی را به اوتباند ایران، و اوتباند ایران را به اوتباند خارج جفت کنید. در لینک داخل ایران، ورودی را اول انتخاب کنید.',
+  'setup_review': 'انتخاب اینترفیس و دیدن نتیجه', 'setup_review_help': 'هر جفت را باز کنید و در تنظیم مسیر و تست‌ها، IP مسیر و اینترفیس هر سمت را وارد کنید. سپس مصرف زنده و تست اختیاری ظرفیت را ببینید.',
   'metrics_title': 'معنی شاخص‌ها',
   'loss_help': 'افت بسته: درصد بسته‌هایی که به مقصد نرسیده‌اند. عدد بیشتر یعنی مسیر نامطمئن‌تر است.',
   'rtt_help': 'تأخیر رفت‌وبرگشت (RTT): زمان رفتن بسته و برگشت پاسخ. عدد بیشتر یعنی ارتباط کندتر است.',
@@ -139,7 +141,7 @@
   <ol class="bnqo-how-it-works">
     <li class="bnqo-how-step"><strong>{{ t.setup_agent }}</strong><span>{{ t.setup_agent_help }}</span><a href="#bnqo-agents">{{ t.agents }} ↓</a></li>
     <li class="bnqo-how-step"><strong>{{ t.setup_pair }}</strong><span>{{ t.setup_pair_help }}</span><a href="#bnqo-links">{{ t.links }} ↓</a></li>
-    <li class="bnqo-how-step"><strong>{{ t.setup_review }}</strong><span>{{ t.setup_review_help }}</span><a href="#bnqo-incidents">{{ t.incidents }} ↓</a></li>
+    <li class="bnqo-how-step"><strong>{{ t.setup_review }}</strong><span>{{ t.setup_review_help }}</span><a href="#bnqo-links">{{ t.links }} ↓</a></li>
   </ol>
   <details class="bnqo-metrics" open><summary>{{ t.metrics_title }}</summary><ul><li>{{ t.loss_help }}</li><li>{{ t.rtt_help }}</li><li>{{ t.jitter_help }}</li><li>{{ t.directions_help }}</li></ul></details>
 </section>
@@ -175,7 +177,7 @@
     <div id="bnqo-token-form">
       <h3>{{ t.new_token }}</h3>
       <div class="bnqo-field"><label for="bnqo-token-role">{{ t.token_role }}</label>
-        <select id="bnqo-token-role"><option value="iran">{{ t.iran_role }}</option><option value="outside">{{ t.outside_role }}</option><option value="relay">{{ t.relay_role }}</option></select></div>
+        <select id="bnqo-token-role"><option value="iran">{{ t.iran_role }}</option><option value="relay">{{ t.relay_role }}</option><option value="outside">{{ t.outside_role }}</option></select></div>
       <div class="bnqo-field"><label for="bnqo-token-ttl">{{ t.token_ttl }}</label>
         <input id="bnqo-token-ttl" type="number" value="30" min="5" max="1440"></div>
       <div class="bnqo-modal-actions">
@@ -230,10 +232,19 @@ function dirStatus(det,dir){let v=det[dir];if(v&&typeof v==='object')v=v.status|
 let agents=[], links=[];
 const agentsBody=document.getElementById('bnqo-agents-body'), linksBody=document.getElementById('bnqo-links-body'), incidentsBody=document.getElementById('bnqo-incidents-body');
 
+function agentNetwork(agent){
+  if(!agent.enabled)return '';
+  const sample=agent.network;
+  if(!sample)return '<small class="field-note">'+esc(T.net_no_sample)+'</small>';
+  if(!sample.live)return '<small class="field-note field-note-warn">'+esc(T.sample_stale)+' · '+esc(rel(sample.sampled_at))+'</small>';
+  return sample.interfaces.map(i=>'<small class="field-note"><bdi>'+esc(i.name)+'</bdi> · '+esc(T.rx_live)
+    +' <bdi>'+esc((i.rx_bps/1e6).toFixed(1))+' Mbps</bdi> · '+esc(T.tx_live)
+    +' <bdi>'+esc((i.tx_bps/1e6).toFixed(1))+' Mbps</bdi></small>').join('');
+}
 function renderAgents(){
   if(!agents.length){agentsBody.innerHTML='<tr><td colspan="8" class="bnqo-empty">'+esc(T.empty_agents)+'</td></tr>';return}
-  agentsBody.innerHTML=agents.map(a=>'<tr><td><strong dir="ltr">'+esc(a.name)+'</strong></td>'
-    +'<td><span class="bnqo-badge bnqo-role">'+esc(a.role||'—')+'</span></td>'
+  agentsBody.innerHTML=agents.map(a=>'<tr><td><strong dir="ltr">'+esc(a.name)+'</strong>'+agentNetwork(a)+'</td>'
+    +'<td><span class="bnqo-badge bnqo-role">'+esc(T[a.role+'_role']||a.role||'—')+'</span></td>'
     +'<td dir="ltr">'+esc(a.address||'—')+(a.port?':'+esc(a.port):'')+'</td>'
     +'<td>'+(a.enabled?'<span class="bnqo-badge ok">'+esc(T.enabled)+'</span>':'<span class="bnqo-badge grey">'+esc(T.disabled)+'</span>')+'</td>'
     +'<td dir="ltr">'+esc(a.version||'—')+'</td>'
@@ -245,7 +256,7 @@ function renderLinks(){
   if(!links.length){linksBody.innerHTML='<tr><td colspan="7" class="bnqo-empty">'+esc(T.empty_links)+'</td></tr>';return}
   linksBody.innerHTML=links.map(l=>{const det=detail(l);
     const a=l.agent_a||{}, b=l.agent_b||{};
-    return '<tr class="bnqo-link-row" data-id="'+esc(l.id)+'"><td><strong>'+esc(l.name)+'</strong>'+(l.enabled?'':' <span class="bnqo-badge grey">'+esc(T.disabled)+'</span>')+'</td>'
+    return '<tr class="bnqo-link-row" data-id="'+esc(l.id)+'"><td><a href="/pulse/links/'+encodeURIComponent(l.id)+'"><strong>'+esc(l.name)+'</strong></a>'+(l.enabled?'':' <span class="bnqo-badge grey">'+esc(T.disabled)+'</span>')+'</td>'
     +'<td>'+esc(a.name||'—')+' <span class="bnqo-badge bnqo-role">'+esc(a.role||'?')+'</span> ⇄ '+esc(b.name||'—')+' <span class="bnqo-badge bnqo-role">'+esc(b.role||'?')+'</span></td>'
     +'<td>'+statusBadge(dirStatus(det,'a_to_b'))+'</td>'
     +'<td>'+statusBadge(dirStatus(det,'b_to_a'))+'</td>'
@@ -284,13 +295,14 @@ function fetchAllPages(path,key,pageSize){
   }
   return step(0,[]);
 }
-function refreshAgents(){return fetchAllPages('/api/bnqo/agents','agents').then(list=>{agents=list;renderAgents();const ready=agents.filter(a=>a.enabled).length>=2;document.getElementById('bnqo-open-create').disabled=!ready;document.getElementById('bnqo-pair-hint').classList.toggle('hidden',ready)}).catch(()=>{})}
+function refreshAgents(){return fetchAllPages('/api/bnqo/agents?network=1','agents').then(list=>{agents=list;renderAgents();const ready=agents.filter(a=>a.enabled).length>=2;document.getElementById('bnqo-open-create').disabled=!ready;document.getElementById('bnqo-pair-hint').classList.toggle('hidden',ready)}).catch(()=>{})}
 function refreshLinks(){return fetchAllPages('/api/bnqo/links','links').then(list=>{links=list;renderLinks()}).catch(()=>{})}
 function refreshIncidents(){return apiFetch('/api/bnqo/incidents?status=open').then(d=>renderIncidents(d.incidents||[])).catch(()=>{})}
 function refreshAll(){refreshAgents();refreshLinks();refreshIncidents()}
 
 linksBody.addEventListener('click',e=>{
   const row=e.target.closest('.bnqo-link-row'); if(!row)return;
+  if(e.target.closest('a'))return;
   const id=row.dataset.id;
   const diag=e.target.closest('.bnqo-diagnose'), tog=e.target.closest('.bnqo-toggle'), del=e.target.closest('.bnqo-delete');
   if(diag){diag.disabled=true;apiFetch('/api/bnqo/links/'+id+'/diagnose',{method:'POST'}).then(()=>toast(T.diagnose_queued,true)).catch(x=>toast(x.message,false)).finally(()=>{diag.disabled=false});return}
@@ -318,7 +330,8 @@ document.querySelectorAll('.bnqo-modal-close').forEach(b=>b.addEventListener('cl
 document.querySelectorAll('.bnqo-modal').forEach(m=>m.addEventListener('click',e=>{if(e.target===m)closeModals()}));
 
 document.getElementById('bnqo-open-token').addEventListener('click',()=>{
-  document.getElementById('bnqo-token-role').value=agents.some(a=>a.enabled&&a.role==='iran')?'outside':'iran';
+  document.getElementById('bnqo-token-role').value=['iran','relay','outside'].find(
+    role=>!agents.some(agent=>agent.enabled&&agent.role===role))||'iran';
   document.getElementById('bnqo-token-form').hidden=false;
   document.getElementById('bnqo-token-result').hidden=true;
   openModal('bnqo-token-modal');

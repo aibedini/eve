@@ -10,14 +10,17 @@
 //! - host sampler: 30 s.
 
 mod config;
+mod capacity;
 mod control;
 mod http;
 mod identity;
 mod jobs;
 mod model;
+mod network;
 mod prober;
 mod reflector;
 mod wal;
+mod xray_stats;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -44,6 +47,7 @@ struct Cli {
 struct Shared {
     state: RwLock<control::ControlState>,
     host: prober::SharedHost,
+    capacity_slot: tokio::sync::Semaphore,
 }
 
 #[tokio::main]
@@ -60,7 +64,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(eve_url = %cfg.eve_url, state_dir = %cfg.state_dir, "bnqo-agent starting");
 
     let id = identity::load_or_enroll(&cfg).await?;
-    let http = http::CpHttp::new(&cfg.eve_url, &id.token, id.signing.clone())?;
+    let http = http::CpHttp::new(&cfg.eve_url, &id.token, id.signing.clone(), id.agent_id)?;
 
     let state_dir = Path::new(&cfg.state_dir);
     std::fs::create_dir_all(state_dir)?;
@@ -79,7 +83,25 @@ async fn main() -> anyhow::Result<()> {
     let shared = Arc::new(Shared {
         state: RwLock::new(ctrl),
         host: Arc::new(RwLock::new(bnqo_measure::host::HostMetrics::default())),
+        capacity_slot: tokio::sync::Semaphore::new(1),
     });
+    let capacity_ready = if cfg.capacity_enabled {
+        match tokio::net::TcpListener::bind(("0.0.0.0", cfg.bind_port)).await {
+            Ok(listener) => {
+                let shared = shared.clone();
+                let identity = id.clone();
+                let state_dir = state_dir.to_path_buf();
+                tokio::spawn(async move { capacity::serve(listener, shared, identity, &state_dir).await });
+                true
+            }
+            Err(error) => {
+                tracing::warn!(%error, "TCP capacity listener unavailable");
+                false
+            }
+        }
+    } else {
+        false
+    };
 
     // Telemetry batcher channel.
     let (sink, batcher_rx) = mpsc::channel::<TelemetryItem>(1024);
@@ -89,6 +111,9 @@ async fn main() -> anyhow::Result<()> {
 
     // Link task registry: link_id -> (reflection channel, shutdown).
     let links: Arc<RwLock<HashMap<u64, LinkHandle>>> = Arc::new(RwLock::new(HashMap::new()));
+    if let Some(config) = shared.state.read().unwrap().config.as_ref() {
+        reconcile_links(&config.links, &links, &socket, &sink, &shared);
+    }
 
     // Reflector ingress channel.
     let (reflector_tx, mut reflector_rx) = mpsc::channel::<(Vec<u8>, SocketAddr)>(4096);
@@ -200,6 +225,35 @@ async fn main() -> anyhow::Result<()> {
         });
     }
 
+    {
+        let sink = sink.clone();
+        let xray = Arc::new(RwLock::new(None));
+        if let (Some(port), Some(binary)) = (cfg.xray_stats_port, cfg.xray_binary.clone()) {
+            if port != 0 && Path::new(&binary).is_absolute() {
+                let cache = xray.clone();
+                tokio::spawn(async move { xray_stats::collect(&binary, port, &cache).await });
+            }
+        }
+        tokio::spawn(async move {
+            let mut reader = network::Reader::default();
+            let mut tick = tokio::time::interval(Duration::from_secs(2));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                let sampled = tokio::task::spawn_blocking(move || (reader.sample(), reader)).await;
+                let Ok((sample, next_reader)) = sampled else { break };
+                reader = next_reader;
+                if let Some(mut sample) = sample {
+                    sample.capacity_ready = capacity_ready;
+                    sample.xray = xray.read().unwrap().clone();
+                    if sink.send(TelemetryItem::Network(sample)).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+    }
+
     // Control loop (config + jobs), every 10 s + jitter.
     {
         let shared = shared.clone();
@@ -254,11 +308,14 @@ async fn main() -> anyhow::Result<()> {
                                         {
                                             let mut st = shared.state.write().unwrap();
                                             st.mark_executed(&job.job_id);
-                                            st.persist_executed(Path::new(&cfg.state_dir));
+                                            if let Err(error) = st.persist_executed(Path::new(&cfg.state_dir)) {
+                                                tracing::error!(%error, "could not persist job replay protection");
+                                                continue;
+                                            }
                                         }
                                         let tx = job_tx.get_or_insert_with(|| {
                                             let (tx, rx) = mpsc::channel(64);
-                                            spawn_job_executor(rx, shared.clone(), sink.clone());
+                                            spawn_job_executor(rx, shared.clone(), sink.clone(), id.clone(), capacity_ready);
                                             tx
                                         });
                                         let _ = tx.send(job).await;
@@ -290,6 +347,7 @@ async fn main() -> anyhow::Result<()> {
 }
 
 struct LinkHandle {
+    config: model::LinkConfig,
     tx: mpsc::Sender<Vec<u8>>,
     shutdown: watch::Sender<bool>,
 }
@@ -303,16 +361,17 @@ fn reconcile_links(
     shared: &Arc<Shared>,
 ) {
     let mut map = links.write().unwrap();
-    // Stop removed links.
-    let wanted: std::collections::HashSet<u64> = configured.iter().map(|l| l.link_id).collect();
-    let stale: Vec<u64> = map.keys().filter(|id| !wanted.contains(id)).copied().collect();
+    // Replace changed workers so link destinations and service settings take effect immediately.
+    let wanted: HashMap<_, _> = configured.iter().map(|link| (link.link_id, link)).collect();
+    let stale: Vec<u64> = map.iter().filter_map(|(&id, handle)| {
+        (wanted.get(&id).copied() != Some(&handle.config)).then_some(id)
+    }).collect();
     for id in stale {
         if let Some(h) = map.remove(&id) {
             let _ = h.shutdown.send(true);
         }
     }
-    // Start new links. (Profile changes only take effect on link re-add or
-    // agent restart — the CP bumps link identity via config changes.)
+    // Start new or changed links.
     for link in configured {
         if map.contains_key(&link.link_id) {
             continue;
@@ -324,8 +383,8 @@ fn reconcile_links(
         let socket = socket.clone();
         let sink = sink.clone();
         let host = shared.host.clone();
-        tokio::spawn(prober::run_link(link, socket, rx, sink, host, sd_rx));
-        map.insert(link_id, LinkHandle { tx, shutdown: sd_tx });
+        tokio::spawn(prober::run_link(link.clone(), socket, rx, sink, host, sd_rx));
+        map.insert(link_id, LinkHandle { config: link, tx, shutdown: sd_tx });
     }
 }
 
@@ -333,9 +392,33 @@ fn spawn_job_executor(
     mut rx: mpsc::Receiver<model::ValidatedJob>,
     shared: Arc<Shared>,
     sink: mpsc::Sender<TelemetryItem>,
+    identity: identity::Identity,
+    capacity_ready: bool,
 ) {
     tokio::spawn(async move {
         while let Some(job) = rx.recv().await {
+            if job.job_type == "RUN_CAPACITY" {
+                let shared = shared.clone();
+                let identity = identity.clone();
+                let sink = sink.clone();
+                tokio::spawn(async move {
+                    let result = if capacity_ready {
+                        capacity::send(&job, &shared, &identity).await
+                    } else {
+                        Err(anyhow::anyhow!("capacity-disabled"))
+                    };
+                    let item = match result {
+                        Ok(result) => TelemetryItem::Capacity { job_id: job.job_id, result },
+                        Err(error) => TelemetryItem::JobAck(model::JobAckRec {
+                            job_id: job.job_id,
+                            status: "failed".into(),
+                            error_class: Some(error.to_string()),
+                        }),
+                    };
+                    let _ = sink.send(item).await;
+                });
+                continue;
+            }
             let links = {
                 let st = shared.state.read().unwrap();
                 st.config.as_ref().map(|c| c.links.clone()).unwrap_or_default()
@@ -360,12 +443,15 @@ async fn run_report_loop(
     cfg: model::AgentToml,
     http: http::CpHttp,
     mut rx: mpsc::Receiver<TelemetryItem>,
-    mut wal: wal::Wal,
+    wal: wal::Wal,
     host: prober::SharedHost,
 ) {
-    let mut backoff = Duration::from_secs(1);
-    let max_backoff = Duration::from_secs(300);
-    let mut flush_tick = tokio::time::interval(Duration::from_secs(cfg.report_flush_interval_sec));
+    let wal = Arc::new(std::sync::Mutex::new(wal));
+    let ready = Arc::new(tokio::sync::Notify::new());
+    let uploader = tokio::spawn(upload_reports(http, wal.clone(), ready.clone()));
+    ready.notify_one();
+    let mut flush_tick = tokio::time::interval(Duration::from_secs(cfg.report_flush_interval_sec.max(1)));
+    flush_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut pending_items: Vec<TelemetryItem> = Vec::new();
 
     loop {
@@ -383,42 +469,53 @@ async fn run_report_loop(
             _ = flush_tick.tick() => {}
         }
 
-    // Seal pending items into a WAL batch (agent_seq assigned by the WAL).
+        // Seal independently of HTTP retries so samples keep their original timestamps.
         if !pending_items.is_empty() {
             let host_sample = host.read().map(|h| h.clone()).unwrap_or_default();
+            let mut wal = wal.lock().unwrap();
             let batch = build_batch(&pending_items, &host_sample, wal.next_agent_seq());
             pending_items.clear();
             match wal.append_batch(&batch) {
-                Ok(seq) => tracing::debug!(agent_seq = seq, "batch sealed into WAL"),
+                Ok(seq) => {
+                    tracing::debug!(agent_seq = seq, "batch sealed into WAL");
+                    ready.notify_one();
+                }
                 Err(e) => tracing::error!(error = %e, "WAL append failed, items dropped"),
             }
         }
+    }
+    uploader.abort();
+}
 
-        // Upload pending batches in agent_seq order.
-        for (seq, payload) in wal.pending() {
+async fn upload_reports(
+    http: http::CpHttp,
+    wal: Arc<std::sync::Mutex<wal::Wal>>,
+    ready: Arc<tokio::sync::Notify>,
+) {
+    let mut backoff = Duration::from_secs(1);
+    loop {
+        ready.notified().await;
+        let pending = wal.lock().unwrap().pending();
+        for (seq, payload) in pending {
             match http.post_raw("/api/bnqo/agent/report", payload).await {
-                Ok(resp) => {
-                    let accepted = resp.get("accepted").and_then(|a| a.as_bool()).unwrap_or(false);
-                    if accepted {
-                        let wm = resp.get("agent_seq").and_then(|s| s.as_u64()).unwrap_or(seq);
-                        if let Err(e) = wal.ack(wm) {
-                            tracing::error!(error = %e, "WAL ack failed");
-                        }
-                        backoff = Duration::from_secs(1);
+                Ok(resp) if resp["accepted"].as_bool() == Some(true)
+                    && resp["agent_seq"].as_u64() == Some(seq) => {
+                    let ack = wal.lock().unwrap().ack(seq);
+                    if let Err(e) = ack {
+                        tracing::error!(error = %e, "WAL ack failed");
                     } else {
-                        tracing::warn!(agent_seq = seq, "report not accepted, will retry");
-                        break;
+                        backoff = Duration::from_secs(1);
+                        continue;
                     }
                 }
-                Err(e) => {
-                    let jitter = rand::thread_rng().gen_range(0.0..1.0);
-                    let wait = backoff + Duration::from_secs_f64(jitter);
-                    tracing::warn!(error = %e, wait_s = wait.as_secs(), "report upload failed, backing off");
-                    tokio::time::sleep(wait).await;
-                    backoff = (backoff * 2).min(max_backoff);
-                    break;
-                }
+                Ok(_) => tracing::warn!(agent_seq = seq, "unexpected report acknowledgement"),
+                Err(e) => tracing::warn!(error = %e, "report upload failed"),
             }
+            let jitter = rand::thread_rng().gen_range(0.0..1.0);
+            tokio::time::sleep(backoff + Duration::from_secs_f64(jitter)).await;
+            backoff = (backoff * 2).min(Duration::from_secs(300));
+            ready.notify_one();
+            break;
         }
     }
 }
@@ -433,8 +530,14 @@ fn build_batch(
     let mut service_probes = Vec::new();
     let mut mtr_results = Vec::new();
     let mut job_acks = Vec::new();
+    let mut network = Vec::new();
+    let mut capacity = Vec::new();
     for item in items {
         match item {
+            TelemetryItem::Network(sample) => network.push(sample),
+            TelemetryItem::Capacity { job_id, result } => {
+                capacity.push(serde_json::json!({"job_id": job_id, "result": result}));
+            }
             TelemetryItem::Measurement(m) => measurements.push(m),
             TelemetryItem::Icmp(i) => icmp.push(i),
             TelemetryItem::ServiceProbe(s) => service_probes.push(s),
@@ -449,6 +552,8 @@ fn build_batch(
         "icmp": icmp,
         "service_probes": service_probes,
         "host": host,
+        "network": network,
+        "capacity": capacity,
         "mtr_results": mtr_results,
         "job_acks": job_acks,
     });

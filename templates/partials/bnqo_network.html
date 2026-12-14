@@ -1,0 +1,183 @@
+{% set n = ({
+  'title': 'پایش زنده مسیر', 'help': 'مصرف هر اینترفیس، وضعیت TCP و نتیجه تست ظرفیت را برای همین جفت‌سرور ببینید.',
+  'settings': 'تنظیم مسیر و تست‌ها', 'select_help': 'روی هر سرور ip -br addr را اجرا کنید. برای GRE، نام اینترفیس تونل و IP داخل تونل را وارد کنید. برای ایران‌به‌ایران، IP و اینترفیسی را وارد کنید که ترافیک همین ارتباط از آن می‌گذرد.',
+  'address': 'IPv4 روی مسیر', 'interface': 'اینترفیس برای نمودار', 'save': 'ذخیره تنظیمات',
+  'direct': 'پورت TCP سرویس روی سرور ب', 'direct_help': 'اختیاری. برای سنجش زمان اتصال سرور الف به پورت Shadowsocks، شماره پورت سرویس روی سرور ب را وارد کنید.',
+  'service': 'تست مسیر مشتری', 'service_help': 'اختیاری. یک ورودی SOCKS5 محلی روی 127.0.0.1 در Xray تعریف کنید و آن را به همان اوتباند Shadowsocks مشتری بفرستید. روی سرور انتخاب‌شده، Agent از همان ورودی به مقصد HTTPS خودتان درخواست می‌زند.',
+  'host': 'دامنه مقصد HTTPS', 'path': 'مسیر روی مقصد', 'proxy': 'پورت SOCKS5 محلی', 'source': 'سرور اجرای تست',
+  'download': 'اندازه دانلود اختیاری (بایت)', 'download_help': 'برای تست سبک خالی بگذارید. برای دانلود، مسیر یک فایل ثابت با Content-Length یا پشتیبانی Range و اندازه ۱۶ کیلوبایت تا ۱ مگابایت را بدهید.',
+  'capacity': 'تست ظرفیت TCP', 'capacity_help': 'هر جهت را جدا و در ساعت خلوت تست کنید. تست تک‌جریانی حداکثر ۵ ثانیه ارسال می‌کند و سقف داده ۱۲۸ مگابایت دودویی است. بین تست‌های روی یک سرور دو دقیقه فاصله است.',
+  'enable': 'فعال‌کردن تست ظرفیت روی Agent',
+  'enable_help': 'ابتدا TCP پورت Agent (پیش‌فرض 44818) را در فایروال فقط از IP همتای همین لینک مجاز کنید. سپس در /etc/bnqo/agent.toml هر دو سرور، capacity_enabled = true را بگذارید و sudo systemctl restart bnqo-agent را اجرا کنید. هر دو IP مسیر را در تنظیمات بالا ذخیره کنید.',
+  'chart': 'مصرف اینترفیس در ۱۵ دقیقه اخیر', 'service_chart': 'زمان پاسخ HTTPS در ۱۵ دقیقه اخیر',
+  'rx': 'دریافت', 'tx': 'ارسال', 'until': 'زمان نمونه', 'received': 'زمان دریافت در Eve',
+  'live': 'زنده', 'stale': 'نمونه قدیمی', 'empty': 'در انتظار اولین نمونه از Agent. سرویس و دسترسی Agent به Eve را بررسی کنید.',
+  'pick': 'اینترفیس را در تنظیمات مسیر انتخاب کنید.', 'missing': 'اینترفیس انتخاب‌شده در آخرین نمونه دیده نشد.',
+  'host_tcp': 'TCP و فشار سرور', 'sample_interval': 'تغییر شمارنده‌ها در همین بازه',
+  'retransmits': 'ارسال مجدد TCP', 'failed_connects': 'خطاهای برقراری TCP', 'established_resets': 'قطع اتصال TCP',
+  'established': 'اتصال‌های برقرار و در حال بسته‌شدن', 'listen_overflows': 'سرریز صف پذیرش',
+  'listen_drops': 'حذف از صف پذیرش', 'syn_retransmits': 'ارسال مجدد SYN', 'cpu': 'پرمصرف‌ترین هسته',
+  'steal': 'CPU steal', 'conntrack': 'جدول Conntrack', 'interface_errors': 'خطا و حذف اینترفیس (دریافت / ارسال)',
+  'xray': 'مصرف تگ‌های Xray', 'uplink': 'آپلود', 'downlink': 'دانلود',
+  'run': 'اجرای تست', 'pending': 'در صف Agent', 'expired': 'مهلت تست تمام شد. ارتباط Agent را بررسی کنید.',
+  'failed': 'تست ناموفق بود. IP مسیر و فایروال TCP هر دو سمت را بررسی کنید.',
+  'no_capacity': 'هنوز ظرفیت این جهت اندازه‌گیری نشده است.', 'limit': 'تست به سقف حجم رسید.',
+  'ready': 'برای فعال شدن تست، هر دو Agent باید گزارش زنده و ظرفیت فعال داشته باشند.',
+  'busy': 'یکی از این سرورها تازه تست شده است. دو دقیقه پس از شروع تست قبلی دوباره امتحان کنید.',
+  'unknown': 'نامشخص', 'pass': 'موفق', 'no_probe': 'در انتظار اولین نتیجه تست سرویس',
+  'queued': 'تست در صف قرار گرفت.', 'saving': 'در حال ذخیره…', 'request_error': 'ارتباط با Eve ناموفق بود. وضعیت نمایش ممکن است قدیمی باشد.',
+  'sent': 'حجم دریافت‌شده در مقصد', 'socket_rtt': 'RTT اتصال تست', 'connect': 'زمان برقراری اتصال',
+  'response': 'زمان پاسخ HTTPS', 'download_rate': 'سرعت دانلود نمونه', 'duration': 'مدت اندازه‌گیری',
+  'roles': {'iran':'ورودی ایران', 'relay':'اوتباند ایران', 'outside':'اوتباند خارج'}
+} if panel_lang == 'fa' else {
+  'title': 'Live network monitoring', 'help': 'See interface traffic, TCP health and measured capacity for this server pair.',
+  'settings': 'Path and test settings', 'select_help': 'Run ip -br addr on each server. For GRE, enter the tunnel interface and its inner IPv4 address. For domestic links, use the interface and IP this path actually uses.',
+  'address': 'Path IPv4 address', 'interface': 'Interface to chart', 'save': 'Save settings',
+  'direct': 'TCP service port on server B', 'direct_help': 'Optional. Set the Shadowsocks port on server B to time the connection from server A.',
+  'service': 'Customer-path test', 'service_help': 'Optional. Configure an Xray SOCKS5 inbound bound to 127.0.0.1 and route it through the customer Shadowsocks outbound. The selected agent uses this SOCKS5 inbound to reach your HTTPS endpoint.',
+  'host': 'HTTPS destination hostname', 'path': 'Destination path', 'proxy': 'Local SOCKS5 port', 'source': 'Run test from',
+  'download': 'Optional download size (bytes)', 'download_help': 'Leave empty for a light check. For downloads, use a static file with Content-Length or Range support and a size from 16 KiB to 1 MiB.',
+  'capacity': 'TCP capacity test', 'capacity_help': 'Test each direction during a quiet period. The single stream sends for up to 5 seconds and 128 MiB. Tests sharing a server are spaced two minutes apart.',
+  'enable': 'Enable capacity testing on the agents',
+  'enable_help': 'Allow the agent TCP port (44818 by default) only from the peer IP in each firewall. On both servers set capacity_enabled = true in /etc/bnqo/agent.toml and run sudo systemctl restart bnqo-agent. Save both path IPs above.',
+  'chart': 'Interface traffic over the last 15 minutes', 'service_chart': 'HTTPS response time over the last 15 minutes',
+  'rx': 'Receive', 'tx': 'Send', 'until': 'Sampled', 'received': 'Received by Eve',
+  'live': 'Live', 'stale': 'Sample is stale', 'empty': 'Waiting for the first agent sample. Check the service and its connection to Eve.',
+  'pick': 'Select an interface in Path and test settings.', 'missing': 'The selected interface is missing from the last sample.',
+  'host_tcp': 'TCP and host pressure', 'sample_interval': 'Counter changes during this sample',
+  'retransmits': 'TCP retransmissions', 'failed_connects': 'Failed TCP attempts', 'established_resets': 'TCP resets',
+  'established': 'Established and closing TCP connections', 'listen_overflows': 'Listen queue overflows',
+  'listen_drops': 'Listen queue drops', 'syn_retransmits': 'SYN retransmissions', 'cpu': 'Busiest CPU core',
+  'steal': 'CPU steal', 'conntrack': 'Conntrack table', 'interface_errors': 'Interface errors and drops (receive / send)',
+  'xray': 'Xray traffic by tag', 'uplink': 'Upload', 'downlink': 'Download',
+  'run': 'Run test', 'pending': 'Queued on agent', 'expired': 'The test expired. Check the agent connection.',
+  'failed': 'Test failed. Check path IPs and TCP firewall rules on both servers.',
+  'no_capacity': 'No capacity measurement in this direction yet.', 'limit': 'The test reached the byte cap.',
+  'ready': 'Both agents must send live samples and enable capacity testing.',
+  'busy': 'One of these servers was tested recently. Wait two minutes from the previous test.',
+  'unknown': 'Unknown', 'pass': 'Passed', 'no_probe': 'Waiting for the first service result',
+  'queued': 'Test queued.', 'saving': 'Saving…', 'request_error': 'Could not reach Eve. Displayed samples may be stale.',
+  'sent': 'Bytes received at destination', 'socket_rtt': 'Test socket RTT', 'connect': 'Connection setup',
+  'response': 'HTTPS response time', 'download_rate': 'Sample download speed', 'duration': 'Measurement duration',
+  'roles': {'iran':'Iran entry', 'relay':'Iran outbound', 'outside':'Foreign outbound'}
+}) %}
+<section class="bnqo-card bnqo-network" id="bnqo-network" aria-labelledby="bnqo-network-title"
+         data-url="{{ url_for('bnqo.bnqo_admin_link_network', link_id=link_id) }}"
+         data-settings="{{ url_for('bnqo.bnqo_admin_link_update', link_id=link_id) }}"
+         data-capacity="{{ url_for('bnqo.bnqo_admin_link_capacity', link_id=link_id) }}"
+         data-copy="{{ n|tojson|forceescape }}">
+  <h3 id="bnqo-network-title">{{ n.title }}</h3>
+  <p class="field-note">{{ n.help }}</p>
+  <details class="bnqo-network-disclosure" id="bnqo-network-settings" {% if not network_profile.interface_a and not network_profile.interface_b %}open{% endif %}>
+    <summary>{{ n.settings }}</summary>
+    <form id="bnqo-network-form">
+      <p class="field-note">{{ n.select_help }}</p>
+      <div class="bnqo-network-grid">
+      {% for side, agent in network_agents.items() %}
+        <fieldset>
+          <legend><bdi>{{ agent.name if agent else side|upper }}</bdi></legend>
+          <div class="form-group">
+            <label for="bnqo-address-{{ side }}">{{ n.address }}</label>
+            <input id="bnqo-address-{{ side }}" name="address_{{ side }}" dir="ltr" maxlength="15"
+                   value="{{ network_profile.get('address_' ~ side, '') }}" placeholder="10.10.0.{{ loop.index }}">
+          </div>
+          <div class="form-group">
+            <label for="bnqo-interface-{{ side }}">{{ n.interface }}</label>
+            <input id="bnqo-interface-{{ side }}" name="interface_{{ side }}" dir="ltr" maxlength="15"
+                   value="{{ network_profile.get('interface_' ~ side, '') }}" placeholder="gre1" list="bnqo-ifaces-{{ side }}">
+            <datalist id="bnqo-ifaces-{{ side }}"></datalist>
+          </div>
+        </fieldset>
+      {% endfor %}
+      </div>
+      <details class="bnqo-network-disclosure" {% if customer_probe or direct_probe %}open{% endif %}>
+        <summary>{{ n.service }}</summary>
+        <div class="form-group">
+          <label for="bnqo-direct-port">{{ n.direct }}</label>
+          <input id="bnqo-direct-port" name="direct_port" type="number" min="1" max="65535" value="{{ direct_probe.get('port', '') }}">
+          <small class="field-note">{{ n.direct_help }}</small>
+        </div>
+        <p class="field-note">{{ n.service_help }}</p>
+        <div class="bnqo-network-grid">
+          <div class="form-group">
+            <label for="bnqo-service-side">{{ n.source }}</label>
+            <select class="form-select" id="bnqo-service-side" name="service_side">
+              {% for side, agent in network_agents.items() %}
+                <option value="{{ side }}" {% if customer_probe.get('from_side') == side %}selected{% endif %}>{{ agent.name if agent else side|upper }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="bnqo-service-host">{{ n.host }}</label>
+            <input id="bnqo-service-host" name="service_host" dir="ltr" maxlength="253"
+                   value="{{ customer_probe.get('host', '') }}" placeholder="check.example.com">
+          </div>
+          <div class="form-group">
+            <label for="bnqo-service-path">{{ n.path }}</label>
+            <input id="bnqo-service-path" name="service_path" dir="ltr" maxlength="256" value="{{ customer_probe.get('path', '/') }}">
+          </div>
+          <div class="form-group">
+            <label for="bnqo-socks5">{{ n.proxy }}</label>
+            <input id="bnqo-socks5" name="socks5_port" type="number" min="1" max="65535" value="{{ customer_probe.get('socks5_port', '') }}" placeholder="10808">
+          </div>
+          <div class="form-group">
+            <label for="bnqo-download">{{ n.download }}</label>
+            <input id="bnqo-download" name="sample_bytes" type="number" min="16384" max="1048576"
+                   value="{{ customer_probe.get('sample_bytes', '') }}" aria-describedby="bnqo-download-help">
+            <small id="bnqo-download-help" class="field-note">{{ n.download_help }}</small>
+          </div>
+        </div>
+      </details>
+      <button class="btn btn-primary" type="submit">{{ n.save }}</button>
+      <p class="field-note" id="bnqo-save-status" role="status"></p>
+    </form>
+  </details>
+  <p class="field-note hidden" id="bnqo-network-error" role="status">{{ n.request_error }}</p>
+  <div class="bnqo-network-grid">
+    {% for side, agent in network_agents.items() %}
+      <article class="bnqo-network-end" id="bnqo-network-{{ side }}" data-interface="{{ network_profile.get('interface_' ~ side, '') }}">
+        <h4><bdi>{{ agent.name if agent else side|upper }}</bdi></h4>
+        <p class="field-note">{{ n.roles.get(agent.role, '') if agent else '' }}</p>
+        <p data-freshness class="field-note">{{ n.empty }}</p>
+        <dl data-rates class="bnqo-network-values"></dl>
+        <details class="bnqo-network-disclosure hidden" data-host>
+          <summary>{{ n.host_tcp }}</summary>
+          <p data-interval class="field-note"></p>
+          <dl data-tcp class="bnqo-network-values"></dl>
+        </details>
+        <details class="bnqo-network-disclosure hidden" data-xray>
+          <summary>{{ n.xray }}</summary>
+          <p data-xray-time class="field-note"></p>
+          <dl data-xray-values class="bnqo-network-values"></dl>
+        </details>
+      </article>
+    {% endfor %}
+  </div>
+  <div class="bnqo-network-chart hidden" id="bnqo-network-history">
+    <canvas role="img" aria-label="{{ n.chart }}"></canvas>
+  </div>
+  {% if customer_probe or direct_probe %}
+    <h4>{{ n.service }}</h4>
+    <div id="bnqo-network-probes" class="bnqo-network-grid"></div>
+    <div class="bnqo-network-chart hidden" id="bnqo-service-history">
+      <canvas role="img" aria-label="{{ n.service_chart }}"></canvas>
+    </div>
+  {% endif %}
+  <h4>{{ n.capacity }}</h4>
+  <p class="field-note">{{ n.capacity_help }}</p>
+  <details class="bnqo-network-disclosure">
+    <summary>{{ n.enable }}</summary>
+    <p class="field-note">{{ n.enable_help }}</p>
+  </details>
+  <div class="bnqo-network-grid">
+    {% for direction, src, dst in [('a_to_b', 'a', 'b'), ('b_to_a', 'b', 'a')] %}
+      <article class="bnqo-network-end" data-capacity-direction="{{ direction }}">
+        <h5 dir="ltr"><bdi>{{ network_agents[src].name if network_agents[src] else src|upper }}</bdi> &rarr; <bdi>{{ network_agents[dst].name if network_agents[dst] else dst|upper }}</bdi></h5>
+        <p data-test-result class="field-note">{{ n.no_capacity }}</p>
+        <dl data-test-details class="bnqo-network-values"></dl>
+        <button type="button" class="btn btn-secondary" disabled>{{ n.run }}</button>
+      </article>
+    {% endfor %}
+  </div>
+  <p class="field-note" id="bnqo-capacity-status" role="status">{{ n.ready }}</p>
+</section>

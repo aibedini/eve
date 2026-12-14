@@ -7517,6 +7517,41 @@ html[dir="rtl"] .royalty-table .royalty-cell-select .checkbox-label { padding-ri
 .bnqo-how-step { display: flex; flex-direction: column; gap: 5px; }
 .bnqo-how-step a { color: var(--primary); text-decoration: none; font-weight: 600; }
 .bnqo-how-step a:hover { text-decoration: underline; }
+.bnqo-network h4 { margin: 0 0 8px; }
+.bnqo-network h5 { margin: 0 0 6px; font-size: .9rem; }
+.bnqo-network-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: 12px;
+    margin-block: 12px;
+}
+.bnqo-network-end, .bnqo-network fieldset {
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    background: var(--bg-dark);
+    overflow-wrap: anywhere;
+}
+.bnqo-network legend { padding-inline: 5px; font-weight: 600; }
+.bnqo-network-disclosure { margin-block: 8px 12px; }
+.bnqo-network-disclosure summary {
+    min-height: 44px;
+    align-content: center;
+    font-weight: 600;
+    cursor: pointer;
+}
+.bnqo-network .btn, .bnqo-network .form-group input, .bnqo-network .form-select { min-height: 44px; }
+.bnqo-network-values {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    gap: 6px 12px;
+    margin-block: 8px;
+    font-size: .875rem;
+}
+.bnqo-network-values dt { color: var(--text-secondary); }
+.bnqo-network-values dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
+.bnqo-network-chart { position: relative; height: 220px; margin-block: 12px 20px; }
 .bnqo-metrics { margin-top: 16px; color: var(--text-secondary); font-size: .8rem; line-height: 1.65; }
 .bnqo-metrics summary { color: var(--text-primary); cursor: pointer; font-weight: 600; }
 .bnqo-metrics ul { margin: 10px 0 0; padding-inline-start: 20px; }

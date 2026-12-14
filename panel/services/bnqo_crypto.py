@@ -147,6 +147,12 @@ def verify_agent_signature(pubkey_b64, timestamp, body_bytes):
     return verify_with_signature(pubkey_b64, timestamp, signature_b64, body_bytes)
 
 
+def request_signature_v2_context(agent_id, method, path, body_bytes):
+    """Fields after the timestamp in a BNQO v2 request signature."""
+    digest = hashlib.sha256(body_bytes).hexdigest()
+    return f'BNQO-HTTP-V2\n{agent_id}\n{method}\n{path}\n{digest}'.encode('ascii')
+
+
 def verify_with_signature(pubkey_b64, timestamp, signature_b64, body_bytes):
     """Verify ``signature_b64`` over ``"<ts>\n" + body`` including replay check."""
     try:

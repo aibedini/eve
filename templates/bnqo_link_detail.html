@@ -103,6 +103,8 @@
   </div>
 </section>
 
+{% include 'partials/bnqo_network.html' %}
+
 <section class="bnqo-card">
   <div class="bnqo-chart-card-head">
     <h3>{{ t.chart_loss }} · {{ t.chart_rtt }} · {{ t.chart_jitter }}</h3>
@@ -139,6 +141,7 @@
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='chart.umd.min.js') }}"></script>
+<script src="{{ url_for('static', filename='bnqo-network.js') }}" defer></script>
 <script nonce="{{ csp_nonce }}">
 (function(){'use strict';
 const T={{ t|tojson }};

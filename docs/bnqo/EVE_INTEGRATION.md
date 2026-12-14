@@ -5,6 +5,8 @@ This document describes how the BNQO Phase-1 measurement core is implemented
 other `docs/bnqo/` documents, which remain the long-term target). It is the
 operational reference for the integrated system.
 
+[راهنمای مرحله‌به‌مرحلهٔ فارسی برای پایش زنده، تست ظرفیت و 3x-ui](LIVE_MONITORING_FA.md)
+
 ## Integration profile — deviations from the enterprise design
 
 | Enterprise design (docs/bnqo/*) | eve-integrated Phase 1 | Rationale |

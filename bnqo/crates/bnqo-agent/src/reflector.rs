@@ -253,9 +253,12 @@ mod tests {
 
     fn link() -> LinkConfig {
         LinkConfig {
+            local_address: None,
+            peer_id: None,
             link_id: 7,
             name: "IR-DE".into(),
             peer: crate::model::PeerInfo {
+                pubkey: None,
                 name: "ir-tb-1".into(),
                 address: "198.51.100.5".into(),
                 port: 44818,

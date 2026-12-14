@@ -9,9 +9,11 @@ import json
 import secrets
 import time
 from datetime import datetime, timedelta
+from sqlalchemy import or_
 from statistics import median
 
 from panel.extensions import db
+from panel.services.bnqo_network import prune_network_samples
 from panel.jobs.messaging import _notification_bot_for_reseller
 from panel.models import (
     Admin,
@@ -64,8 +66,12 @@ def enqueue_diagnostic_mtr(link, cycles=MTR_JOB_CYCLES, ttl_minutes=MTR_JOB_TTL_
     config_version. Caller commits. Returns the created BnqoJob list."""
     now = datetime.utcnow()
     jobs = []
-    for agent, peer in ((link.agent_a, link.agent_b), (link.agent_b, link.agent_a)):
-        if agent is None or peer is None or not peer.address:
+    profile = link.profile()
+    for agent, peer, side in ((link.agent_a, link.agent_b, 'b'), (link.agent_b, link.agent_a, 'a')):
+        if agent is None or peer is None or not agent.enabled or not peer.enabled:
+            continue
+        target = profile.get(f'address_{side}') or peer.address
+        if not target:
             continue
         agent.config_version = (agent.config_version or 0) + 1
         job = BnqoJob(
@@ -74,7 +80,7 @@ def enqueue_diagnostic_mtr(link, cycles=MTR_JOB_CYCLES, ttl_minutes=MTR_JOB_TTL_
             type='RUN_MTR',
             params_json=json.dumps({
                 'link_id': link.id,
-                'target': peer.address,
+                'target': target,
                 'cycles': cycles,
             }, ensure_ascii=False),
             expires_at=now + timedelta(minutes=ttl_minutes),
@@ -127,10 +133,12 @@ def _latest_icmp(link_id, direction):
             .first())
 
 
-def _service_targets_failing(link, now, window_sec):
+def _service_targets_failing(link, now, window_sec, direction):
     """Latest probe per configured target; returns the failing target names."""
     profile = link.profile()
-    targets = [t.get('name') for t in profile.get('service_targets') or [] if t.get('name')]
+    side, sender = ('a', link.agent_a_id) if direction == 'a_to_b' else ('b', link.agent_b_id)
+    targets = [t['name'] for t in profile.get('service_targets') or []
+               if t.get('name') and t.get('from_side', side) == side]
     if not targets:
         return []
     cutoff = now - timedelta(seconds=max(2 * window_sec, 120))
@@ -138,6 +146,7 @@ def _service_targets_failing(link, now, window_sec):
     for name in targets:
         probe = (BnqoServiceProbe.query
                  .filter_by(link_id=link.id, target_name=name)
+                 .filter(or_(BnqoServiceProbe.agent_id == sender, BnqoServiceProbe.agent_id.is_(None)))
                  .order_by(BnqoServiceProbe.created_at.desc())
                  .first())
         if probe is not None and not probe.ok and probe.created_at >= cutoff:
@@ -177,7 +186,7 @@ def _direction_status(link, direction, now):
     # UDP path is alive; a failing service target means the network is fine
     # but the destination service is not.
     if avg_loss < 5.0:
-        failing = _service_targets_failing(link, now, link.profile()['window_sec'])
+        failing = _service_targets_failing(link, now, link.profile()['window_sec'], direction)
         if failing:
             evidence['failing_targets'] = failing
             return 'service-failed', evidence
@@ -451,6 +460,7 @@ def bnqo_scheduler_tick(now=None):
         app.logger.warning('[bnqo] route-change detection failed: %s', exc)
     try:
         _rollup_old_measurements(now)
+        prune_network_samples(now)
         db.session.commit()
     except Exception as exc:
         db.session.rollback()
