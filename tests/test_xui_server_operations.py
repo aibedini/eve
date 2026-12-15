@@ -13,6 +13,50 @@ def policy(**changes):
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_daily_profile_uses_quiet_window_median_and_keeps_actual_minimum(self):
+        now = 100 * recovery.DAY
+        history = [(now - recovery.DAY + slot * recovery.QUIET_WINDOW + step * 300,
+                    7 if slot == 4 else (0 if step == 0 else 40), 'rest')
+                   for slot in range(48) for step in range(6)]
+        profile = recovery.online_profile(history, now)
+        self.assertEqual(profile['minimum'][1], 0)
+        self.assertEqual(profile['suggested_at'], now + 4 * recovery.QUIET_WINDOW)
+        self.assertEqual(profile['typical_online'], 7)
+        self.assertIsNone(recovery.online_profile(history[-90:], now)['suggested_at'])
+
+    def test_online_source_rejects_stale_zero_and_accepts_fresh_zero(self):
+        with patch.object(recovery.xui_live, 'fresh_status', return_value={
+            'online_sampled_at': 699, 'online_count': 0,
+        }):
+            self.assertEqual(recovery._current_online(9, {'at': 980, 'count': 15}, 1000),
+                             (980, 15, 'rest'))
+            self.assertEqual(recovery._current_online(9, {'at': 999, 'count': 0}, 1000),
+                             (999, 0, 'rest'))
+
+    def test_daily_restart_honors_shared_spacing_and_its_own_reservation(self):
+        from contextlib import nullcontext
+        from sys import modules
+
+        server = SimpleNamespace(id=9, name='Edge', enabled=True, hidden=False,
+                                 allow_insecure=False, panel_type='sanaei', host='https://panel.test')
+        application = SimpleNamespace(app_context=nullcontext)
+        profile = {'suggested_at': 1000, 'typical_online': 7}
+        with (patch.dict(modules, {'app': SimpleNamespace(_add_health_log=Mock())}),
+              patch.object(recovery, 'db') as database,
+              patch.object(recovery, 'daily_servers', return_value=[9]),
+              patch.object(recovery.time, 'time', return_value=1010),
+              patch.object(recovery, '_recent_restart', side_effect=[True, False]),
+              patch.object(recovery, '_current_online', return_value=(1008, 5, 'rest')),
+              patch.object(recovery, '_reserve', return_value=False) as reserve,
+              patch.object(recovery, '_restart') as restart):
+            database.session.get.return_value = server
+            recovery._run_daily(application, 9, profile)
+            reserve.assert_not_called()
+            recovery._run_daily(application, 9, profile)
+            reserve.assert_called_once_with(9, {'mode': 'restart', 'cooldown': recovery.DAY},
+                                            1010, prefix=recovery.DAILY_PREFIX)
+            restart.assert_not_called()
+
     def test_sustained_and_resets_after_gap_or_missing_metrics(self):
         rule = policy()
         state = {}

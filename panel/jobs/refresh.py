@@ -1822,10 +1822,16 @@ def _sync_server_snapshot(server_id: int):
                 'raw_client_rows': raw_client_rows, 'inflight_work': 1})
 
     from panel.services.xui_live import online_index as live_online_index
-    online_index = delta[1] if delta is not None else live_online_index(server.id) if trial is None else None
+    live_online = live_online_index(server.id) if trial is None else None
+    online_index = delta[1] if delta is not None else live_online
     online_error = None
+    online_measurement = None
     if online_index is None:
         online_index, online_error = fetch_onlines(polling_session, server.host, server.panel_type)
+    if online_index is not None and not online_error and live_online is None:
+        emails = {email for _, email in online_index.get('pairs', ())}
+        emails.update(online_index.get('emails', ()))
+        online_measurement = {'at': time.time(), 'count': len(emails)}
     stage('online')
     live_status = xui_live.fresh_status(server.id) if trial is None or delta is not None else None
     previous = next((row for row in GLOBAL_SERVER_DATA.get('servers_status', [])
@@ -1992,6 +1998,7 @@ def _sync_server_snapshot(server_id: int):
                     "xray_state": status_payload.get('xray_state'),
                     "xray_core": status_payload.get('xray_core'),
                     "online_count": status_payload.get('online_count'),
+                    "online_measurement": online_measurement,
                     "panel_status_error": status_error if status_error else None,
                     "panel_status_checked_at": checked_at
                 })
@@ -2010,6 +2017,7 @@ def _sync_server_snapshot(server_id: int):
                 "xray_state": status_payload.get('xray_state'),
                 "xray_core": status_payload.get('xray_core'),
                 "online_count": status_payload.get('online_count'),
+                "online_measurement": online_measurement,
                 "panel_status_error": status_error if status_error else None,
                 "panel_status_checked_at": checked_at
             })

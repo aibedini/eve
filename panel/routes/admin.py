@@ -845,6 +845,7 @@ def toggle_server_hidden(server_id):
 @bp.route('/api/servers/<int:server_id>', methods=['DELETE'])
 @permission_required('servers.write')
 def delete_server(server_id):
+    from panel.services.xui_recovery import remove_daily_server
     from app import (  # deferred: app-level helper, avoids circular import
         GLOBAL_SERVER_DATA, REFRESH_BACKOFF, XUI_CAPABILITY_CACHE, XUI_SESSION_CACHE, app,
         invalidate_ownership_cache,
@@ -874,6 +875,7 @@ def delete_server(server_id):
             synchronize_session=False,
         )
 
+        remove_daily_server(server_id)
         db.session.delete(server)
         db.session.commit()
     except Exception as exc:

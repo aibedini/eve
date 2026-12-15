@@ -157,8 +157,89 @@
 
     const historyList = get('xui-recovery-events');
     const historyStatus = get('xui-recovery-history-status');
+    const dailyList = get('xui-daily-servers');
+    const dailyStatus = get('xui-daily-status');
+    const dailySave = get('xui-daily-save');
+    const dailyEndpoint = endpoint + '/daily';
+    const dailyDate = new Intl.DateTimeFormat(fa ? 'fa-IR' : 'en', {
+        timeZone: 'Europe/Berlin', dateStyle: 'medium', timeStyle: 'short',
+    });
+    const dailyTime = new Intl.DateTimeFormat(fa ? 'fa-IR' : 'en', {
+        timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit',
+    });
+    const onlineNumber = new Intl.NumberFormat(fa ? 'fa-IR' : 'en');
+    let dailyLoading = false;
+
+    async function loadDaily(ids) {
+        if (dailyLoading) return;
+        dailyLoading = true;
+        dailySave.disabled = true;
+        const saving = Array.isArray(ids);
+        dailyStatus.textContent = saving ? tr('Saving…', 'در حال ذخیره…') : tr('Loading…', 'در حال دریافت…');
+        try {
+            const response = await fetch(dailyEndpoint, saving ? {
+                method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(ids),
+            } : {cache: 'no-store'});
+            if (!response.ok) throw new Error();
+            const data = await response.json();
+            const cards = data.servers.map(server => {
+                const card = el('fieldset', 'xui-recovery-rule');
+                card.append(el('legend', '', server.name));
+                const label = el('label', 'checkbox-label');
+                const checkbox = el('input');
+                checkbox.type = 'checkbox';
+                checkbox.value = server.id;
+                checkbox.checked = server.enabled;
+                checkbox.disabled = !server.eligible;
+                label.append(checkbox, el('span', 'checkmark'),
+                    el('span', '', tr('Enable daily restart', 'فعال‌کردن ری‌استارت روزانه')));
+                card.append(label);
+                const min = server.minimum;
+                const current = server.latest;
+                if (current) {
+                    card.append(el('p', 'field-note', tr('Last sample ', 'آخرین نمونه ') +
+                        onlineNumber.format(current[1]) + ' · ' + dailyDate.format(current[0] * 1000) +
+                        ' · ' + (current[2] === 'websocket' ? 'WebSocket' : 'REST')));
+                }
+                card.append(el('p', 'field-note', min ? tr('24-hour minimum ', 'کمترین آنلاین در ۲۴ ساعت ') +
+                    onlineNumber.format(min[1]) + ' · ' + dailyDate.format(min[0] * 1000) :
+                    tr('No recent online samples.', 'نمونهٔ تازه از تعداد آنلاین موجود نیست.')));
+                const at = server.suggested_at;
+                const window = at ? dailyTime.formatRange(at * 1000, (at + 1800) * 1000) : '';
+                card.append(el('p', 'field-note', at ? tr('Quiet window ', 'بازهٔ خلوت ') + window +
+                    ' · ' + tr('Typical online ', 'تعداد معمول آنلاین ') + onlineNumber.format(server.typical_online) :
+                    tr('Learning the quiet window ', 'در حال محاسبهٔ بازهٔ خلوت ') +
+                    ' · ' + onlineNumber.format(server.windows) + '/' + onlineNumber.format(48)));
+                if (!server.eligible) {
+                    card.append(el('p', 'field-note', tr('Restart requires a supported panel with verified HTTPS.',
+                        'ری‌استارت به پنل پشتیبانی‌شده با HTTPS معتبر نیاز دارد.')));
+                }
+                if (server.last_run?.attempted_at) {
+                    card.append(el('p', 'field-note', tr('Last restart request ', 'آخرین درخواست ری‌استارت ') +
+                        dailyDate.format(server.last_run.attempted_at * 1000) + ' · ' + server.last_run.result));
+                }
+                return card;
+            });
+            dailyList.replaceChildren(...cards);
+            dailyStatus.textContent = saving ? tr('Daily restart settings saved.', 'تنظیمات ری‌استارت روزانه ذخیره شد.') :
+                data.servers.length ? '' : tr('No monitored servers.', 'سروری برای پایش موجود نیست.');
+        } catch {
+            dailyStatus.textContent = saving ? tr('Could not save daily restart settings.', 'ذخیرهٔ تنظیمات ری‌استارت روزانه ممکن نیست.') :
+                tr('Could not load daily restart settings.', 'دریافت تنظیمات ری‌استارت روزانه ممکن نیست.');
+        } finally {
+            dailyLoading = false;
+            dailySave.disabled = !dailyList.querySelector('input:enabled');
+        }
+    }
+    get('xui-daily-refresh').addEventListener('click', () => loadDaily());
+    dailySave.addEventListener('click', () => {
+        const ids = [...dailyList.querySelectorAll('input:checked:enabled')].map(input => Number(input.value));
+        loadDaily(ids);
+    });
+
     function renderHistory(events) {
         const labels = {
+            daily_restart: tr('Daily restart', 'ری‌استارت روزانه'),
             condition_matched: tr('Condition matched', 'شرط برقرار شد'),
             cooldown: tr('Action deferred by cooldown', 'اقدام به‌دلیل فاصلهٔ مجاز انجام نشد'),
             action: tr('Action result', 'نتیجهٔ اقدام'),
@@ -189,6 +270,7 @@
                 row.append(el('p', 'xui-recovery-event-message', event.message));
             } else {
                 const details = [labels[event.kind], results[event.result] || event.result,
+                    Number.isInteger(event.online) ? tr('Online ', 'آنلاین ') + onlineNumber.format(event.online) : '',
                     event.telegram && event.telegram !== 'disabled' ? results[event.telegram] || event.telegram : '',
                     event.source === 'websocket' ? 'WebSocket' : event.source === 'rest' ? 'REST' : '',
                     event.kind !== 'action' ? results[event.mode] : '', event.join?.toUpperCase(),
@@ -216,6 +298,7 @@
         if (loading) return;
         if (dirty && !window.confirm(tr('Discard unsaved edits?', 'ویرایش‌های ذخیره‌نشده کنار گذاشته شوند؟'))) return;
         loading = true;
+        loadDaily();
         try {
             const res = await fetch(endpoint, {cache: 'no-store'});
             if (!res.ok) throw new Error();

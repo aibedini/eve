@@ -45,6 +45,36 @@ def xui_recovery_history():
     return response
 
 
+@bp.get('/api/settings/xui-recovery/daily')
+@superadmin_required
+def xui_daily_restart_settings():
+    from panel.services import xui_recovery
+
+    response = jsonify(servers=xui_recovery.daily_view())
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@bp.put('/api/settings/xui-recovery/daily')
+@superadmin_required
+@permission_required('settings.write')
+@step_up_required('settings.write')
+def save_xui_daily_restart_settings():
+    from panel.models import Server
+    from panel.services import xui_recovery
+
+    ids = request.get_json(silent=True)
+    if not isinstance(ids, list) or any(type(sid) is not int for sid in ids):
+        return jsonify(error='invalid_servers'), 400
+    eligible = {server.id for server in Server.query.filter_by(enabled=True, hidden=False)
+                if xui_recovery._eligible(server)}
+    if not set(ids).issubset(eligible):
+        return jsonify(error='ineligible_server'), 400
+    _set_system_setting_value(xui_recovery.DAILY_KEY, json.dumps(sorted(set(ids))))
+    db.session.commit()
+    return xui_daily_restart_settings()
+
+
 @bp.put('/api/settings/xui-recovery')
 @superadmin_required
 @permission_required('settings.write')

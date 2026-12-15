@@ -232,6 +232,16 @@
                 <button type="button" class="btn btn-outline" id="xui-recovery-refresh">{{ _('Refresh') }}</button>
             </div>
         </section>
+        <section class="panel-card xui-recovery-history" aria-labelledby="xui-daily-title">
+            <h2 id="xui-daily-title">{{ 'ری‌استارت روزانهٔ X-UI' if panel_lang == 'fa' else 'Daily X-UI restart' }}</h2>
+            <p class="field-note">{{ 'کمترین تعداد آنلاین و بازهٔ خلوت بر اساس نمونه‌های ۲۴ ساعت اخیر. زمان‌ها به وقت برلین هستند.' if panel_lang == 'fa' else 'Lowest online count and quiet window based on the last 24 hours. Times use Europe/Berlin.' }}</p>
+            <div class="xui-recovery-rules" id="xui-daily-servers"></div>
+            <p class="field-note" id="xui-daily-status" role="status"></p>
+            <div class="xui-recovery-actions">
+                <button type="button" class="btn btn-primary" id="xui-daily-save" disabled>{{ _('Save') }}</button>
+                <button type="button" class="btn btn-outline" id="xui-daily-refresh">{{ _('Refresh') }}</button>
+            </div>
+        </section>
         <section class="panel-card xui-recovery-history" aria-labelledby="xui-recovery-history-title">
             <div class="panel-card-header">
                 <div class="header-content">

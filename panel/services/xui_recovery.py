@@ -3,6 +3,7 @@
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
+from statistics import median
 
 import requests
 from sqlalchemy import and_, or_
@@ -16,6 +17,9 @@ from panel.services import xui_live
 
 RULES_KEY = 'xui_recovery_rules'
 STATE_PREFIX = 'xui_recovery_state:'
+DAILY_KEY = 'xui_daily_restart_servers'
+DAILY_PREFIX = 'xui_daily_restart_state:'
+ONLINE_PREFIX = 'xui_online_history:'
 LOG_CATEGORY = 'xui_recovery'
 METRICS = {
     'cpu_percent': ('gte', 0, 100),
@@ -25,6 +29,10 @@ METRICS = {
 }
 SAMPLE_SECONDS = 10
 MAX_GAP = 25
+ONLINE_INTERVAL = 300
+QUIET_WINDOW = 1800
+DAY = 86400
+RESTART_SPACING = 900
 
 
 def _setting(key, fallback):
@@ -157,8 +165,8 @@ def evaluate(rule, previous, sample):
     return state, stamp - since >= rule['duration']
 
 
-def _reserve(server_id, rule, stamp):
-    key = STATE_PREFIX + str(server_id)
+def _reserve(server_id, rule, stamp, *, prefix=STATE_PREFIX):
+    key = prefix + str(server_id)
     row = db.session.get(SystemSetting, key, populate_existing=True)
     old = row.value if row else None
     previous = _decode(old, {})
@@ -315,6 +323,10 @@ def run_check(app, rule, previous):
                 state = {'state': 'server_ineligible', 'since': None}
                 _persist_state(server_id, state)
                 return state
+            if rule['mode'] == 'restart' and _recent_restart(server_id, DAILY_PREFIX, stamp):
+                state['state'] = 'cooldown'
+                _persist_state(server_id, state)
+                return state
             if not _reserve(server_id, rule, stamp):
                 state['state'] = 'cooldown'
                 state['acted'] = True
@@ -341,6 +353,144 @@ def run_check(app, rule, previous):
         return state
 
 
+def daily_servers():
+    return _setting(DAILY_KEY, [])
+
+
+def remove_daily_server(server_id):
+    enabled = daily_servers()
+    if server_id in enabled:
+        db.session.get(SystemSetting, DAILY_KEY).value = json.dumps(
+            [sid for sid in enabled if sid != server_id])
+    SystemSetting.query.filter(SystemSetting.key.in_(
+        [prefix + str(server_id) for prefix in (DAILY_PREFIX, ONLINE_PREFIX)]
+    )).delete(synchronize_session=False)
+
+
+def _recent_restart(server_id, prefix, now):
+    state = _setting(prefix + str(server_id), {})
+    return state.get('mode') == 'restart' and now - state.get('attempted_at', 0) < RESTART_SPACING
+
+
+def _current_online(server_id, rest, now):
+    live = xui_live.fresh_status(server_id, now=now) or {}
+    candidates = [
+        (live.get('online_sampled_at'), live.get('online_count'), 'websocket'),
+        (rest.get('at'), rest.get('count'), 'rest'),
+    ]
+    valid = [sample for sample in candidates if type(sample[0]) in (int, float)
+             and type(sample[1]) is int and sample[1] >= 0 and 0 <= now - sample[0] <= ONLINE_INTERVAL]
+    return max(valid, key=lambda sample: sample[0], default=None)
+
+
+def online_profile(history, now):
+    recent = [sample for sample in history if 0 <= now - sample[0] <= DAY]
+    slot = int(now // QUIET_WINDOW)
+    windows = {}
+    for at, count, _source in history:
+        index = int(at // QUIET_WINDOW)
+        if slot - DAY // QUIET_WINDOW <= index < slot:
+            windows.setdefault(index, []).append(count)
+    covered = {index: median(counts) for index, counts in windows.items() if len(counts) >= 3}
+    full_span = bool(history and history[0][0] <= now - DAY)
+    best = min(covered, key=lambda index: (covered[index], index)) if full_span and len(covered) >= 36 else None
+    suggested = None if best is None else (best + DAY // QUIET_WINDOW) * QUIET_WINDOW
+    return {
+        'minimum': min(recent, key=lambda sample: (sample[1], -sample[0]), default=None),
+        'latest': max(recent, default=None),
+        'samples': len(recent),
+        'windows': len(covered),
+        'suggested_at': suggested,
+        'typical_online': covered.get(best),
+    }
+
+
+def _collect_online(servers, now):
+    from panel.core.redis_client import GLOBAL_SERVER_DATA
+
+    rest = {row.get('server_id'): row.get('online_measurement') or {}
+            for row in GLOBAL_SERVER_DATA.get('servers_status') or []
+            if row.get('success') and row.get('reachable') is not False}
+    rows = _settings_by_prefix(ONLINE_PREFIX, servers)
+    due = {}
+    enabled = set(daily_servers())
+    attempts = _settings_by_prefix(DAILY_PREFIX, enabled)
+    for sid in servers:
+        row = rows.get(sid)
+        history = _decode(row.value, []) if row else []
+        sample = _current_online(sid, rest.get(sid, {}), now)
+        if sample and (not history or sample[0] // ONLINE_INTERVAL > history[-1][0] // ONLINE_INTERVAL):
+            history = [point for point in history if now - point[0] < DAY + QUIET_WINDOW]
+            history.append(sample)
+            if row is None:
+                row = SystemSetting(key=ONLINE_PREFIX + str(sid))
+                db.session.add(row)
+            row.value = json.dumps(history)
+        last = _decode(attempts[sid].value, {}).get('attempted_at', 0) if sid in attempts else 0
+        if sid in enabled and sample and now - last >= DAY:
+            profile = online_profile(history, now)
+            at = profile['suggested_at']
+            if at is not None and at <= now < at + QUIET_WINDOW and sample[1] <= profile['typical_online']:
+                due[sid] = profile
+    db.session.commit()
+    return due
+
+
+def _settings_by_prefix(prefix, server_ids):
+    rows = SystemSetting.query.filter(SystemSetting.key.in_([prefix + str(sid) for sid in server_ids])).all()
+    return {int(row.key.removeprefix(prefix)): row for row in rows}
+
+
+def _run_daily(app, sid, profile):
+    from app import _add_health_log
+    from panel.core.redis_client import GLOBAL_SERVER_DATA
+
+    with app.app_context():
+        now = time.time()
+        server = db.session.get(Server, sid)
+        if sid not in daily_servers() or not _eligible(server) or _recent_restart(sid, STATE_PREFIX, now):
+            return
+        if not profile['suggested_at'] <= now < profile['suggested_at'] + QUIET_WINDOW:
+            return
+        row = next((item for item in GLOBAL_SERVER_DATA.get('servers_status') or []
+                    if item.get('server_id') == sid and item.get('success')
+                    and item.get('reachable') is not False), {})
+        sample = _current_online(sid, row.get('online_measurement') or {}, now)
+        if sample is None or sample[1] > profile['typical_online']:
+            return
+        if not _reserve(sid, {'mode': 'restart', 'cooldown': DAY}, now, prefix=DAILY_PREFIX):
+            return
+        result = _restart(server)
+        message = f'Eve · {server.name} · Daily X-UI restart\nOnline: {sample[1]} · Result: {result}'
+        rule = next((item for item in rules() if item['server_id'] == sid), {'notify': 'backup'})
+        try:
+            notification = _alert(rule, message)
+        except Exception:
+            notification = 'failed'
+        row = db.session.get(SystemSetting, DAILY_PREFIX + str(sid))
+        row.value = json.dumps({'mode': 'restart', 'attempted_at': now, 'result': result,
+                                'online': sample[1], 'telegram': notification})
+        db.session.commit()
+        _add_health_log('warning', LOG_CATEGORY, message,
+                        details={'kind': 'daily_restart', 'server_id': sid, 'server_name': server.name,
+                                 'online': sample[1], 'source': sample[2], 'result': result,
+                                 'telegram': notification})
+
+
+def daily_view():
+    servers = Server.query.filter_by(enabled=True, hidden=False).order_by(Server.name).all()
+    ids = [server.id for server in servers]
+    history = _settings_by_prefix(ONLINE_PREFIX, ids)
+    state = _settings_by_prefix(DAILY_PREFIX, ids)
+    enabled = set(daily_servers())
+    now = time.time()
+    return [{'id': server.id, 'name': server.name, 'eligible': _eligible(server),
+             'enabled': server.id in enabled,
+             'last_run': _decode(state[server.id].value, {}) if server.id in state else {},
+             **online_profile(_decode(history[server.id].value, []) if server.id in history else [], now)}
+            for server in servers]
+
+
 def worker():
     from app import app
 
@@ -348,6 +498,8 @@ def worker():
     pending = {}
     observed = {}
     scheduled = {}
+    online_due = {}
+    next_collection = 0
     while True:
         try:
             with app.app_context():
@@ -356,13 +508,25 @@ def worker():
                 if task.done():
                     del pending[sid]
                     try:
-                        observed[sid] = (rule, task.result())
+                        result = task.result()
+                        if rule is not None:
+                            observed[sid] = (rule, result)
                     except Exception:
                         observed.pop(sid, None)
                         app.logger.warning('X-UI recovery check failed for server %d', sid)
             for sid in observed.keys() - active.keys():
                 observed.pop(sid, None)
             now = time.monotonic()
+            if now >= next_collection:
+                next_collection = now + 60
+                with app.app_context():
+                    ids = [sid for (sid,) in db.session.query(Server.id).filter_by(enabled=True, hidden=False)]
+                    online_due = _collect_online(ids, time.time())
+            for sid in list(online_due):
+                if len(pending) >= 4:
+                    break
+                if sid not in pending:
+                    pending[sid] = (None, workers.submit(_run_daily, app, sid, online_due.pop(sid)))
             for sid in scheduled.keys() - active.keys():
                 scheduled.pop(sid, None)
             for sid, rule in sorted(active.items(), key=lambda item: scheduled.get(item[0], 0)):
