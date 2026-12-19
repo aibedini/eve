@@ -7683,6 +7683,49 @@ select,
         right: auto !important;
     }
 }
+.subscription-page .pwa-sheet-chat {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    line-height: inherit;
+    background: color-mix(in srgb, var(--primary) 12%, transparent);
+    color: color-mix(in srgb, var(--primary) 55%, var(--text-primary));
+    border-color: color-mix(in srgb, var(--primary) 45%, transparent);
+    cursor: pointer;
+}
+.subscription-page .pwa-sheet-chat:hover {
+    background: color-mix(in srgb, var(--primary) 22%, transparent);
+}
+.subscription-page .sub-chat-unread {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+}
+.subscription-page .sub-chat-unread small,
+.subscription-page .sub-chat-feedback { color: var(--text-secondary); font-size: .72rem; }
+.subscription-page .sub-chat-count {
+    display: inline-grid;
+    place-items: center;
+    min-width: 1.15rem;
+    min-height: 1.15rem;
+    padding-inline: 3px;
+    border-radius: 999px;
+    background: var(--primary-dark);
+    color: var(--text-primary);
+    font-size: .65rem;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+}
+.subscription-page .pwa-nav-item:has(.sub-chat-menu-count) { position: relative; }
+.subscription-page .pwa-nav-item .sub-chat-menu-count {
+    position: absolute;
+    inset-block-start: 2px;
+    inset-inline-end: 4px;
+}
+.subscription-page .pwa-sheet-chat:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
 .sub-inbound-status-heading {
     display: flex;
     justify-content: space-between;

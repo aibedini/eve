@@ -17,8 +17,10 @@
       : { active: 'Connected', disabled: 'Disconnected', unknown: 'Unknown', empty: 'No inbounds found for this subscription.', checked: 'Last checked: ', activeCount: 'connected', disabledCount: 'disconnected', ping: 'Ping' };
         let lastItems = [];
         let lastCheckedAt = null;
+        let lastRequestAt = 0;
+        let refreshing = false;
 
-        function render(items, checkedAt) {
+        function render(items, checkedAt, showPing = false) {
             grid.replaceChildren();
       activeCount.textContent = items.filter((item) => item.state === 'active').length;
       disabledCount.textContent = items.filter((item) => item.state === 'disabled').length;
@@ -59,10 +61,13 @@
                 state.textContent = labels[item.state] || labels.unknown;
                 card.append(flag, name, state);
         const ping = Number(item.ping_ms);
-        if (item.ping_ms != null && Number.isFinite(ping) && ping >= 0) {
+        if (showPing && item.state === 'active') {
           const pingLabel = document.createElement('span');
           pingLabel.className = 'sub-inbound-time';
-          pingLabel.textContent = `${labels.ping}: ${Math.round(ping)} ms`;
+          const value = item.ping_ms != null && Number.isFinite(ping) && ping >= 0
+            ? `${Math.round(ping)} ms` : (fa ? 'در دسترس نیست' : 'Unavailable');
+          pingLabel.textContent = `${labels.ping} TCP: ${value}`;
+          pingLabel.title = fa ? 'اندازه‌گیری از پایشگر BNQO' : 'Measured from the BNQO monitor';
           card.append(pingLabel);
                 }
                 grid.append(card);
@@ -74,18 +79,23 @@
         }
 
         async function refresh() {
+            if (refreshing) return;
+            refreshing = true;
+            lastRequestAt = Date.now();
             try {
                 const response = await fetch(section.dataset.statusUrl, { cache: 'no-store', credentials: 'same-origin' });
                 if (!response.ok) throw new Error('status unavailable');
                 const payload = await response.json();
                 lastItems = Array.isArray(payload.inbounds) ? payload.inbounds : [];
                 lastCheckedAt = payload.checked_at;
-                render(lastItems, lastCheckedAt);
+                render(lastItems, lastCheckedAt, payload.show_ping === true);
             } catch (_) {
                 const unknown = lastItems.length
-                    ? lastItems.map((item) => ({ ...item, state: 'unknown' }))
+                    ? lastItems.map((item) => ({ ...item, state: 'unknown', ping_ms: null }))
                     : [{ name: fa ? 'وضعیت سرورها' : 'Server status', state: 'unknown' }];
                 render(unknown, lastCheckedAt);
+            } finally {
+                refreshing = false;
             }
         }
 
@@ -96,10 +106,8 @@
         } catch (_) {
             lastItems = [];
         }
-        const initialAge = lastCheckedAt ? Date.now() - new Date(lastCheckedAt).getTime() : Infinity;
-        if (!Number.isFinite(initialAge) || initialAge >= 300000) refresh();
         window.setInterval(() => {
-            if (document.visibilityState === 'visible') refresh();
+            if (document.visibilityState === 'visible' && body.dataset.open === 'true') refresh();
         }, 300000);
         if (window.ResizeObserver) {
             new window.ResizeObserver(() => {
@@ -119,6 +127,7 @@
             toggle.setAttribute('aria-expanded', String(open));
             if (open) {
                 body.style.maxHeight = `${body.scrollHeight}px`;
+                if (Date.now() - lastRequestAt >= 300000) refresh();
             } else {
                 body.style.maxHeight = `${body.scrollHeight}px`;
                 void body.offsetHeight;

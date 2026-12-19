@@ -161,6 +161,12 @@
                     </select>
                     <small class="text-secondary">{{ _('Controls the public subscription page language shown to clients.') }}</small>
                 </div>
+                <fieldset class="form-group">
+                    <legend>{{ 'نمایش پینگ در صفحه اشتراک' if panel_lang == 'fa' else 'Ping on subscription pages' }}</legend>
+                    <p class="field-note">{{ 'مالکان مجاز را انتخاب کنید. فقط پینگ TCP ثبت‌شده برای اینباندهای همان اشتراک نمایش داده می‌شود.' if panel_lang == 'fa' else 'Select owners who can see recorded TCP latency on their subscriptions.' }}</p>
+                    <div id="subscription-ping-owners"></div>
+                    <button type="button" class="btn btn-outline" id="subscription-ping-save" data-onclick="loadSubscriptionPing(true)" disabled>{{ _('Save') }}</button>
+                </fieldset>
 
                 <div class="form-group" style="margin-top: 18px; margin-bottom: 0;">
                     <label>{{ _('TimeZone') }}</label>
@@ -7417,6 +7423,7 @@
         syncThemeToggleUI();
         loadAppGeneralSettings();
         loadSubscriptionPageSettings();
+        loadSubscriptionPing();
     }
 
     // ── Domain helpers ────────────────────────────────────────────────────
@@ -7689,6 +7696,41 @@
             }
         } catch (e) {
             console.error('Error loading subscription page settings', e);
+        }
+    }
+
+    async function loadSubscriptionPing(save = false) {
+        const list = document.getElementById('subscription-ping-owners');
+        const button = document.getElementById('subscription-ping-save');
+        if (!list || !button) return;
+        const fa = document.documentElement.lang === 'fa';
+        const selected = [...list.querySelectorAll('input:checked')].map(input => Number(input.value));
+        button.disabled = true;
+        try {
+            const response = await fetch('/api/settings/subscription-ping', save ? {
+                method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(selected)
+            } : {cache: 'no-store'});
+            if (!response.ok) throw new Error();
+            const data = await response.json();
+            list.replaceChildren(...data.owners.map(owner => {
+                const label = document.createElement('label');
+                label.className = 'checkbox-label';
+                const input = document.createElement('input');
+                input.type = 'checkbox';
+                input.value = owner.id;
+                input.checked = data.selected.includes(owner.id);
+                const mark = document.createElement('span');
+                mark.className = 'checkmark';
+                const name = document.createElement('span');
+                name.textContent = owner.name ?? (fa ? 'اشتراک‌های مستقیم پنل' : 'Direct subscriptions');
+                label.append(input, mark, name);
+                return label;
+            }));
+            if (save) showToast(_t('Settings saved'));
+        } catch {
+            showToast(_t('Network error'), 'error');
+        } finally {
+            button.disabled = !list.firstElementChild;
         }
     }
 

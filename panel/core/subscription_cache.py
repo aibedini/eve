@@ -38,6 +38,8 @@ from collections import OrderedDict
 
 _lock = threading.RLock()
 _entries = OrderedDict()
+_browser_inbounds = OrderedDict()
+_browser_revision = 0
 _in_flight = {}
 _counters = {
     'hits': 0,
@@ -138,8 +140,11 @@ def server_prefix(server_id) -> str:
 
 
 def reset() -> None:
+    global _browser_revision
     with _lock:
         _entries.clear()
+        _browser_inbounds.clear()
+        _browser_revision += 1
         _in_flight.clear()
         for name in _counters:
             _counters[name] = 0
@@ -199,13 +204,41 @@ def peek_stale(key):
 
 
 def invalidate_server(server_id) -> int:
+    global _browser_revision
     prefix = server_prefix(server_id)
     with _lock:
+        _browser_inbounds.pop(server_id, None)
+        _browser_revision += 1
         doomed = [key for key in _entries if key.startswith(prefix)]
         for key in doomed:
             _entries.pop(key, None)
         _counters['invalidations'] += len(doomed)
     return len(doomed)
+
+
+def browser_inbounds(server, load):
+    """Share a short-lived source snapshot while rendering fresh HTML/CSP."""
+    if not _configured_enabled():
+        return load()
+    identity = (server.host, server.username, server.password, server.api_token,
+                server.panel_type, server.allow_insecure)
+    started = time.monotonic()
+    with _lock:
+        revision = _browser_revision
+        entry = _browser_inbounds.get(server.id)
+        if entry and entry[0] == identity and entry[1] > started:
+            _browser_inbounds.move_to_end(server.id)
+            return entry[2]
+    result = load()
+    if result[1] is None:
+        with _lock:
+            # Use the read's start time so a delayed result cannot extend freshness.
+            if revision == _browser_revision and time.monotonic() - started < 15:
+                _browser_inbounds[server.id] = (identity, started + 15, result)
+                _browser_inbounds.move_to_end(server.id)
+                if len(_browser_inbounds) > 8:
+                    _browser_inbounds.popitem(last=False)
+    return result
 
 
 def in_flight(key) -> bool:

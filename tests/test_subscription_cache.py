@@ -5,6 +5,7 @@ import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 _DB_FILE = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
@@ -36,6 +37,23 @@ class SubscriptionCacheUnitTests(unittest.TestCase):
                      "EVE_SUBSCRIPTION_CACHE_WAIT_SECONDS"):
             os.environ.pop(name, None)
         self.addCleanup(subscription_cache.reset)
+
+    def test_browser_snapshot_reuse_expiry_and_invalidation(self):
+        server = SimpleNamespace(id=1, host='https://panel.test', username='user',
+                                 password='secret', api_token=None, panel_type='sanaei',
+                                 allow_insecure=False)
+        read = mock.Mock(return_value=([{'id': 42}], None, 'sanaei'))
+        with mock.patch.object(subscription_cache.time, 'monotonic', return_value=100) as clock:
+            self.assertEqual(subscription_cache.browser_inbounds(server, read), read.return_value)
+            clock.return_value = 110
+            subscription_cache.browser_inbounds(server, read)
+            read.assert_called_once()
+            clock.return_value = 115
+            subscription_cache.browser_inbounds(server, read)
+            self.assertEqual(read.call_count, 2)
+            subscription_cache.invalidate_server(server.id)
+            subscription_cache.browser_inbounds(server, read)
+            self.assertEqual(read.call_count, 3)
 
     def test_set_get_and_expiry(self):
         key = subscription_cache.make_key(1, 'a')

@@ -223,6 +223,25 @@ def get_subscription_page_settings():
     return jsonify({'success': True, 'lang': lang})
 
 
+@bp.route('/api/settings/subscription-ping', methods=['GET', 'PUT'])
+@superadmin_required
+@permission_required('settings.write')
+def subscription_ping_settings():
+    from panel.services import subscription_ping
+
+    resellers = db.session.query(Admin.id, Admin.username).filter_by(role='reseller').order_by(Admin.username).all()
+    owners = [{'id': 0, 'name': None}] + [{'id': row.id, 'name': row.username} for row in resellers]
+    if request.method == 'PUT':
+        selected = request.get_json(silent=True)
+        if not isinstance(selected, list) or any(type(owner) is not int for owner in selected):
+            return jsonify(success=False, error='invalid_owners'), 400
+        if not set(selected).issubset({owner['id'] for owner in owners}):
+            return jsonify(success=False, error='invalid_owners'), 400
+        _set_system_setting_value(subscription_ping.SETTING, json.dumps(sorted(set(selected))))
+        db.session.commit()
+    return jsonify(success=True, owners=owners, selected=subscription_ping.enabled_owners())
+
+
 @bp.route('/api/settings/subscription-page', methods=['POST'])
 @permission_required('settings.write')
 def save_subscription_page_settings():

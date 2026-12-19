@@ -23,7 +23,7 @@ from panel.models import (
     UsageCounterState, UsageDaily,
 )
 from panel.routes.common import login_required
-from panel.services import subscription_details, subscription_layout
+from panel.services import subscription_details, subscription_layout, subscription_ping
 from panel.services import lifecycle as lifecycle_service
 from panel.services import subscription_ended
 from panel.services.backup import _parse_int
@@ -109,14 +109,17 @@ def _assigned_inbound_statuses(inbounds, sub_id):
     return result
 
 
-def _fetch_live_subscription_context(server, sub_id):
+def _fetch_live_subscription_context(server, sub_id, *, browser_cache=False):
     """Read credentials from X-UI for every subscription request."""
     session_obj, login_error = get_xui_session(server)
     if login_error or not session_obj:
         return None, [], None, None, login_error or 'Panel authentication failed'
 
-    inbounds, fetch_error, detected_type = fetch_inbounds(
-        session_obj, server.host, server.panel_type,
+    def read_inbounds():
+        return fetch_inbounds(session_obj, server.host, server.panel_type)
+
+    inbounds, fetch_error, detected_type = (
+        subscription_cache.browser_inbounds(server, read_inbounds) if browser_cache else read_inbounds()
     )
     if fetch_error:
         return session_obj, [], None, None, fetch_error
@@ -534,8 +537,8 @@ def subscription_inbound_status(server_id, sub_id):
     server = db.session.get(Server, server_id)
     if server is None:
         return jsonify({'error': 'Subscription not found'}), 404
-    _, inbounds, client, _, error = _fetch_live_subscription_context(
-        server, normalized_sub_id
+    _, inbounds, client, inbound, error = _fetch_live_subscription_context(
+        server, normalized_sub_id, browser_cache=True
     )
     if error:
         response = jsonify({'error': 'Status is temporarily unavailable'})
@@ -543,9 +546,18 @@ def subscription_inbound_status(server_id, sub_id):
         return response, 503
     if client is None:
         return jsonify({'error': 'Subscription not found'}), 404
+    items = _assigned_inbound_statuses(inbounds, normalized_sub_id)
+    ping_owners = subscription_ping.enabled_owners()
+    show_ping = False
+    if ping_owners:
+        owner = pricing_owner(server.id, client.get('id'), client.get('email'), inbound_id=inbound.get('id'))
+        show_ping = (owner or 0) in ping_owners
+        if show_ping:
+            subscription_ping.add_measurements(server, inbounds, items)
     response = jsonify({
         'checked_at': datetime.now(timezone.utc).isoformat(),
-        'inbounds': _assigned_inbound_statuses(inbounds, normalized_sub_id),
+        'inbounds': items,
+        'show_ping': show_ping,
     })
     response.headers['Cache-Control'] = 'no-store'
     return response
@@ -637,7 +649,7 @@ def client_subscription(server_id, sub_id):
                 return fast_response
 
     live_session, live_inbounds, target_client, target_inbound, live_error = (
-        _fetch_live_subscription_context(server, normalized_sub_id)
+        _fetch_live_subscription_context(server, normalized_sub_id, browser_cache=browser_view)
     )
     if live_error:
         app.logger.warning(
