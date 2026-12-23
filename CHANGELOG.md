@@ -1,5 +1,11 @@
 ﻿# Changelog - Eve
 
+## [2.24.16] - 2026-12-23
+
+### Fixed
+
+- A renewal that is applied but still activating no longer shows the account as Unlimited with zero usage; the dashboard keeps the limit, expiry and usage read back from the panel.
+
 ## [2.24.2] - 2026-12-08
 
 ### Fixed

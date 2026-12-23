@@ -317,6 +317,12 @@ def _activation_trace_fields(*, trace_id, strategy, caps, mutation, layers,
     }
 
 
+def _observed_int(observed, key, fallback):
+    """A read-back counter or limit; missing/None is unknown, never 0."""
+    value = observed.get(key)
+    return fallback if value is None else int(value)
+
+
 def _renewal_source_from_payload(data) -> str:
     """Which path performed this renewal, as the business-event vocabulary spells it."""
     requested = ''
@@ -3214,26 +3220,39 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                 # index from this response instead of waiting for a poll (Phase 3).
                 mutation = None
                 verified_state = None
-                # What the panel actually holds now. Only a verified read-back may
-                # travel as authoritative state, and only it may be written through:
-                # the values we intended to set are not evidence.
-                _observed = (verify.get('observed') or {}) if verify.get('ok') else {}
-                if verify.get('ok'):
+                # What the panel actually holds now. Once the config was read back and
+                # matched, that read is authoritative even while activation is still
+                # pending; the values we intended to set are not evidence until then.
+                _observed = (verify.get('observed') or {}) if _config_applied else {}
+                # config_applied proves the intent for total/expiry, so it fills a
+                # field the read omitted. Unknown counters stay None (left untouched).
+                _write_total = _observed_int(_observed, 'totalGB', new_volume)
+                _write_expiry = _observed_int(_observed, 'expiryTime', new_expiry)
+                _write_up = _observed_int(_observed, 'up', 0 if reset_traffic else None)
+                _write_down = _observed_int(_observed, 'down', 0 if reset_traffic else None)
+                _write_enable = _observed.get('enable') is not False
+                if (_observed.get('totalGB') is not None
+                        and _observed.get('expiryTime') is not None
+                        and _write_up is not None and _write_down is not None):
                     _verified_raw = dict(target_client or {})
                     _verified_raw.update({
                         'email': email,
-                        'enable': bool(_observed.get('enable', True)),
-                        'totalGB': int(_observed.get('totalGB') or 0),
-                        'expiryTime': int(_observed.get('expiryTime') or 0),
+                        'enable': _write_enable,
+                        'totalGB': _write_total,
+                        'expiryTime': _write_expiry,
                     })
+                    # The observed service state was computed from the global record;
+                    # with a disabled membership it would still read as active, so
+                    # leave it to the patched row, which carries the observed enable.
+                    _state_view = _observed if _write_enable else {}
                     verified_state = verified_state_from_panel(
                         _verified_raw,
-                        up=int(_observed.get('up') or 0),
-                        down=int(_observed.get('down') or 0),
-                        service_state=_observed.get('service_state'),
-                        service_state_label=_observed.get('service_state_label'),
-                        service_state_emoji=_observed.get('service_state_emoji'),
-                        service_state_tag=_observed.get('service_state_tag'),
+                        up=_write_up,
+                        down=_write_down,
+                        service_state=_state_view.get('service_state'),
+                        service_state_label=_state_view.get('service_state_label'),
+                        service_state_emoji=_state_view.get('service_state_emoji'),
+                        service_state_tag=_state_view.get('service_state_tag'),
                         inbound_id=inbound_id,
                     )
                 cache_sync = False
@@ -3280,17 +3299,7 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                             renewal_trace_id, server_id, exc_info=True,
                         )
                 try:
-                    if _config_applied:
-                        # Write through the panel's own numbers. Writing the intended
-                        # values (or leaving the counters untouched unless a reset was
-                        # requested) is what made the cache disagree with the panel
-                        # until the next poll republished the old state.
-                        _write_up = int(_observed.get('up') or 0)
-                        _write_down = int(_observed.get('down') or 0)
-                        _write_total = int(_observed.get('totalGB') or 0)
-                        _write_expiry = int(_observed.get('expiryTime') or 0)
-                        _write_enable = bool(_observed.get('enable', True))
-                    else:
+                    if not _config_applied:
                         # Unverified (only reachable when a caller disables the
                         # verification gate): fall back to the pre-mutation snapshot,
                         # plus the one intent a reset expresses about the counters.
