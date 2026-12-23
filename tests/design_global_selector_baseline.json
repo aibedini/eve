@@ -165,6 +165,10 @@
   },
   {
     "file": "static/style.css",
+    "selector": ".sub-inbound-flag img"
+  },
+  {
+    "file": "static/style.css",
     "selector": ".subscription-page .sub-platform-tabs button svg"
   },
   {
