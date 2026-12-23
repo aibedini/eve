@@ -1,5 +1,11 @@
 ﻿# Changelog - Eve
 
+## [2.24.19] - 2026-12-23
+
+### Security
+
+- Updated Pillow to 13.0.0, Brotli to 1.2.1 and certifi to 2026.11.20. Pillow 13 requires Python 3.11 or newer.
+
 ## [2.24.18] - 2026-12-23
 
 ### Fixed
