@@ -1,5 +1,11 @@
 ﻿# Changelog - Eve
 
+## [2.24.18] - 2026-12-23
+
+### Fixed
+
+- Opening "my services" in the Telegram bot no longer fails with an error.
+
 ## [2.24.17] - 2026-12-23
 
 ### Added

@@ -859,7 +859,7 @@ def _send_operator_workspace(api, bot, chat_id, user_id, language, section='home
     api.send_message(chat_id, 'میز کار Eve' if fa else 'Eve workspace', reply_markup={'inline_keyboard': rows})
 
 
-def _send_owned_services(api: TelegramBotApi, bot: TelegramBotInstance, chat_id: int, language: str,
+def _send_owned_services(api: TelegramBotApi, chat_id: int, language: str,
                          identity: TelegramIdentity | None):
     lang = language if language in COPY else "fa"
     if identity is None or not identity.customer_id:
