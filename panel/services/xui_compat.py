@@ -9,7 +9,7 @@ Design rules (see specs/001-3xui-37-38-compat):
 
 * A version is normalised to numbers and reduced to a family (major, minor).
   Versions are never compared as strings.
-* Only families on an explicit whitelist select a non-baseline profile. 3.13.x,
+* Only families on an explicit whitelist select a non-baseline profile. 3.14.x,
   4.x and anything newer fall back to the baseline profile and are flagged as
   uncertified - they must not inherit 3.8 semantics that were never verified.
 * A version we cannot parse is unknown, not a guess. Unknown keeps today’s
@@ -23,6 +23,7 @@ Upstream evidence used for this table (cloned tags, not release notes):
   v3.8.0 = 837addf66e945a80080273b5d2a315dea765d748
   v3.11.0 = c621ba9014a6aa21fd7c9ecf45655e44e24ebf13
   v3.12.0 = 0ed4e0355cf1fe94a396d60cb637745a2ded28ec
+  v3.13.0 = 522ad1e4b1da642e3acb3c22af0e920b585ca5ce
 """
 from __future__ import annotations
 
@@ -130,7 +131,8 @@ class PanelCompatibilityProfile:
 
 #: Profile names the doctor surface advertises as certified.
 CERTIFIED_FAMILIES_PROFILE_NAMES = (
-    "baseline_v3", "xui_3_7", "xui_3_8", "xui_3_9", "xui_3_10", "xui_3_11", "xui_3_12")
+    "baseline_v3", "xui_3_7", "xui_3_8", "xui_3_9", "xui_3_10", "xui_3_11", "xui_3_12",
+    "xui_3_13")
 
 PROFILE_BASELINE_V3 = PanelCompatibilityProfile(name="baseline_v3", certified=True)
 PROFILE_XUI_3_7 = PanelCompatibilityProfile(
@@ -169,6 +171,11 @@ PROFILE_XUI_3_11 = replace(PROFILE_XUI_3_8, name="xui_3_11")
 # fields and protocols (database/model/model.go), and random subscription paths
 # (web/service/setting.go). Its client controller retains the renewal routes.
 PROFILE_XUI_3_12 = replace(PROFILE_XUI_3_11, name="xui_3_12", traffic_snapshot=True)
+# v3.13.0's OpenAPI adds 44 operations and removes none. Admin token scopes and
+# 401 rejection, client lifecycle and HWID fields are unchanged. Client writes
+# now report per-node outcomes in obj.nodeResults (client_node_apply.go).
+# EVE's trafficSnapshot call (`revision` only) keeps the v1 response shape.
+PROFILE_XUI_3_13 = replace(PROFILE_XUI_3_12, name="xui_3_13")
 
 #: Whitelist of certified families. Anything absent resolves to the baseline.
 CERTIFIED_FAMILIES = {
@@ -178,6 +185,7 @@ CERTIFIED_FAMILIES = {
     (3, 10): PROFILE_XUI_3_10,
     (3, 11): PROFILE_XUI_3_11,
     (3, 12): PROFILE_XUI_3_12,
+    (3, 13): PROFILE_XUI_3_13,
 }
 
 #: The oldest family whose behaviour this feature changed. Families below it are
@@ -214,7 +222,7 @@ def select_profile(version: PanelVersion):
     if version.family < FIRST_CERTIFIED_FAMILY:
         return PROFILE_BASELINE_V3, CERT_SUPPORTED, []
     # Parsed, but newer than anything certified. Explicitly NOT the newest known
-    # profile: a 3.13 or 4.x panel must never inherit 3.12 behaviour.
+    # profile: a 3.14 or 4.x panel must never inherit 3.13 behaviour.
     return PROFILE_BASELINE_V3, CERT_REQUIRED, [WARN_FUTURE_UNCERTIFIED]
 
 

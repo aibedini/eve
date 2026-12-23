@@ -302,6 +302,7 @@ def _activation_trace_fields(*, trace_id, strategy, caps, mutation, layers,
         'mutation_http_status': None,
         'panel_success': (mutation.panel_success if mutation is not None else None),
         'node_pending': (mutation.node_pending if mutation is not None else None),
+        'node_results': list(getattr(mutation, 'node_results', [])),
         # A trace must survive a path where the layers were never measured (the client
         # was not found, or the read failed): "not measured" is None, never a guess.
         'config_applied': getattr(layers, 'config_applied', None),

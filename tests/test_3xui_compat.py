@@ -302,15 +302,15 @@ class ProfileSelectionTests(unittest.TestCase):
         self.assertIs(select_profile(normalize_version('3.7.0'))[0], PROFILE_XUI_3_7)
         self.assertIs(select_profile(normalize_version('3.7.9'))[0], PROFILE_XUI_3_7)
         self.assertIs(select_profile(normalize_version('3.8.0'))[0], PROFILE_XUI_3_8)
-        for minor in (9, 10, 11, 12):
+        for minor in (9, 10, 11, 12, 13):
             profile, certification, warnings = select_profile(normalize_version(f'3.{minor}.0'))
             self.assertEqual(profile.name, f'xui_3_{minor}')
             self.assertEqual(certification, 'supported')
             self.assertEqual(warnings, [])
         self.assertIs(select_profile(normalize_version('3.8.1'))[0], PROFILE_XUI_3_8)
 
-    def test_future_versions_never_inherit_the_312_profile(self):
-        for raw in ('3.13.0', '3.13.9', '4.0.0', '5.1.0'):
+    def test_future_versions_never_inherit_the_313_profile(self):
+        for raw in ('3.14.0', '3.14.9', '4.0.0', '5.1.0'):
             profile, certification, warnings = select_profile(normalize_version(raw))
             self.assertIs(profile, PROFILE_BASELINE_V3, raw)
             self.assertNotEqual(profile.name, PROFILE_XUI_3_8.name, raw)

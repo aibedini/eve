@@ -25,6 +25,10 @@ def _number(value):
     return None
 
 
+#: 3x-ui 3.13 puts this in a node's tag list to mark a partial report.
+_PARTIAL_REPORT_TAG = '\x00'
+
+
 def _label(value, limit=160):
     return value.strip()[:limit] if isinstance(value, str) else ''
 
@@ -175,8 +179,11 @@ class LiveDetails:
             self.clients_dirty = True
         active = payload.get('activeInbounds')
         if isinstance(active, dict):
-            rows = [{'node': _label(guid), 'tags': [_label(tag) for tag in tags[:ROW_LIMIT] if isinstance(tag, str)]}
-                    for guid, tags in islice(active.items(), ROW_LIMIT) if isinstance(tags, list) and tags]
+            rows = [{'node': _label(guid),
+                     'tags': [_label(tag) for tag in tags[:ROW_LIMIT]
+                              if isinstance(tag, str) and tag != _PARTIAL_REPORT_TAG]}
+                    for guid, tags in islice(active.items(), ROW_LIMIT)
+                    if isinstance(tags, list) and tags and tags != [_PARTIAL_REPORT_TAG]]
             self.put('active_inbounds', rows, now)
         online_by_node = payload.get('onlineByGuid')
         if isinstance(online_by_node, dict):

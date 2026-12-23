@@ -1,5 +1,15 @@
 ﻿# Changelog - Eve
 
+## [2.24.17] - 2026-12-23
+
+### Added
+
+- Certified 3x-ui 3.13. Per-node results of client writes are recorded in the renewal trace, and a node still pending keeps the renewal in activation.
+
+### Fixed
+
+- The partial-report marker 3x-ui 3.13 puts in active inbound tags is no longer shown as a tag.
+
 ## [2.24.16] - 2026-12-23
 
 ### Fixed
