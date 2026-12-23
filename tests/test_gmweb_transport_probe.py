@@ -22,8 +22,8 @@ class StatusMappingTests(unittest.TestCase):
         self.assertEqual(probe.probe_state_for_status(403), probe.PROBE_SCOPE_DENIED)
         self.assertEqual(probe.probe_state_for_status(404), probe.PROBE_CONTRACT_MISSING)
         self.assertEqual(probe.probe_state_for_status(405), probe.PROBE_CONTRACT_MISSING)
-        self.assertEqual(probe.probe_state_for_status(500), probe.PROBE_UNREACHABLE)
-        self.assertEqual(probe.probe_state_for_status(429), probe.PROBE_INVALID)
+        self.assertEqual(probe.probe_state_for_status(500), probe.PROBE_SERVER_ERROR)
+        self.assertEqual(probe.probe_state_for_status(429), probe.PROBE_RATE_LIMITED)
         self.assertEqual(probe.probe_state_for_status('nonsense'), probe.PROBE_INVALID)
 
     def test_the_verdicts_are_distinct(self):

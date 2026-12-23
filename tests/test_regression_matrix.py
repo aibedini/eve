@@ -129,6 +129,8 @@ class MutationHarness(unittest.TestCase):
             mock.patch.object(app_module, 'v3_reset_client', return_value=(True, {}, None)),
             mock.patch.object(xui_adapter, 'v3_get_client_details',
                               side_effect=self._client_details),
+            mock.patch.object(xui_adapter, 'read_authoritative_client_settings',
+                              side_effect=self._authoritative_settings),
             mock.patch.object(xui_adapter, 'v3_client_traffic',
                               return_value={'available': False,
                                             'reason': 'not modelled by this fixture'}),
@@ -173,6 +175,12 @@ class MutationHarness(unittest.TestCase):
                     'error': 'client not found'}
         return {'ok': True, 'client': row, 'inbound_ids': [1],
                 'raw': {'client': row, 'inboundIds': [1]}, 'error': None}
+
+    def _authoritative_settings(self, server, session, email):
+        """The fresh client record: the last write, else what the panel holds."""
+        if self.v3_update.call_args:
+            return True, copy.deepcopy(self.v3_update.call_args[0][3])
+        return True, copy.deepcopy(self.panel_raw)
 
     def _restore(self):
         for patch in self._patches:
@@ -301,6 +309,18 @@ class MutationRegressionTests(MutationHarness):
         self.assertEqual(row['raw_client']['totalGB'], 12 * GB)
         self.assertEqual(self.v3_update.call_args[0][3]['expiryTime'], new_expiry)
         self._assert_announced(revision_before, 'update')
+
+    def test_an_edit_is_refused_when_the_current_settings_cannot_be_read(self):
+        self._seed_cache(self._raw(expiry=0))
+
+        with mock.patch.object(xui_adapter, 'read_authoritative_client_settings',
+                               return_value=(False, None)):
+            response = self.http.post(
+                '/api/client/%d/1/bob/edit' % self.server.id,
+                json={'new_email': 'bob', 'totalGB': 12})
+        self.assertEqual(response.status_code, 502, response.get_json())
+        self.assertFalse(response.get_json()['success'])
+        self.v3_update.assert_not_called()
 
     def test_usage_reset_zeroes_the_counters_in_the_cache(self):
         raw = self._raw(total=10 * GB)

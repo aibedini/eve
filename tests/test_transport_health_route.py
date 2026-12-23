@@ -146,9 +146,9 @@ class TransportHealthRouteTests(unittest.TestCase):
         self.assertEqual(body['probe_state'], 'scope_denied')
         self.assertIn('transport:read', body['diagnostic'])
 
-    def test_a_5xx_is_reported_as_unreachable(self):
+    def test_a_5xx_is_reported_as_a_server_error(self):
         body = self._body(self._call(response=_response(503)))
-        self.assertEqual(body['probe_state'], 'gmweb_unreachable')
+        self.assertEqual(body['probe_state'], 'server_error')
 
     def test_the_failure_verdicts_are_all_distinct(self):
         states = set()

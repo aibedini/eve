@@ -1,6 +1,22 @@
 [
   {
     "file": "static/style.css",
+    "selector": "#sub-manager-layout .panel-card"
+  },
+  {
+    "file": "static/style.css",
+    "selector": "#sub-manager-layout .panel-card-header .btn"
+  },
+  {
+    "file": "static/style.css",
+    "selector": "#sub-manager-layout .panel-card-header .header-content"
+  },
+  {
+    "file": "static/style.css",
+    "selector": "#sub-manager-layout .settings-content, #sub-manager-layout .tab-pane, #sub-manager-layout .panel-card, #sub-manager-layout .panel-card-header .header-content, #sub-manager-layout .servers-grid, #sub-manager-layout .server-card, #sub-manager-layout .server-title"
+  },
+  {
+    "file": "static/style.css",
     "selector": ".action-icon svg"
   },
   {
@@ -77,6 +93,46 @@
   },
   {
     "file": "static/style.css",
+    "selector": ".panel-search-dialog"
+  },
+  {
+    "file": "static/style.css",
+    "selector": ".panel-search-empty"
+  },
+  {
+    "file": "static/style.css",
+    "selector": ".panel-search-head"
+  },
+  {
+    "file": "static/style.css",
+    "selector": ".panel-search-head input"
+  },
+  {
+    "file": "static/style.css",
+    "selector": ".panel-search-overlay"
+  },
+  {
+    "file": "static/style.css",
+    "selector": ".panel-search-overlay.hidden"
+  },
+  {
+    "file": "static/style.css",
+    "selector": ".panel-search-result"
+  },
+  {
+    "file": "static/style.css",
+    "selector": ".panel-search-result strong, .panel-search-result small"
+  },
+  {
+    "file": "static/style.css",
+    "selector": ".panel-search-results"
+  },
+  {
+    "file": "static/style.css",
+    "selector": ".panel-search-trigger"
+  },
+  {
+    "file": "static/style.css",
     "selector": ".qr-body img"
   },
   {
@@ -97,7 +153,19 @@
   },
   {
     "file": "static/style.css",
+    "selector": ".renew-progress-mark svg"
+  },
+  {
+    "file": "static/style.css",
     "selector": ".server-info .panel-type"
+  },
+  {
+    "file": "static/style.css",
+    "selector": ".sub-block-handle svg"
+  },
+  {
+    "file": "static/style.css",
+    "selector": ".subscription-page .sub-platform-tabs button svg"
   },
   {
     "file": "static/tailwind.generated.css",

@@ -59,7 +59,7 @@ class DashboardLinkPlaceholderTests(unittest.TestCase):
         self.assertIn("insertAccountMessageVar('{dashboard_link_no_https}')", settings)
 
     def test_browser_renderers_derive_the_same_value(self):
-        dashboard = (ROOT / 'templates' / 'dashboard.html').read_text(encoding='utf-8')
+        dashboard = (ROOT / 'static' / 'dashboard.js').read_text(encoding='utf-8')
         account_message = (ROOT / 'static' / 'account-message.js').read_text(encoding='utf-8')
 
         self.assertIn("dashboard_link_no_https: dashboardLink.replace(/^https?:\\/\\//i, '')", dashboard)

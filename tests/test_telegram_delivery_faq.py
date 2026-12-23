@@ -107,6 +107,7 @@ def _callback_data(markup):
 def _delivery_callbacks(ownership_id):
     return {
         f'service-link:{ownership_id}',
+        f'service-insights:{ownership_id}:home',
         f'service-rotate:{ownership_id}',
         f'service-renew:{ownership_id}',
         f'service-support:{ownership_id}',
