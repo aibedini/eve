@@ -31,7 +31,7 @@ FINAL_BUSINESS_STATES = (STATE_COMPLETED, STATE_ACTIVATION_PENDING)
 SAFE_EXPECTED_CONTEXT_KEYS = (
     'server_id', 'inbound_id', 'client_email', 'mode', 'days', 'volume_gb',
     'reset_traffic', 'start_after_first_use', 'is_free', 'price', 'description',
-    'package_name', 'source', 'renewal_trace_id', 'before_evidence', 'mutation_evidence',
+    'package_name', 'source', 'renewal_trace_id', 'before_evidence', 'mutation_evidence', 'reversal_client_uuid',
 )
 
 
@@ -70,6 +70,8 @@ def begin_client_operation(*, idempotency_key, action, admin, server_id=None,
             except Exception:
                 response = {}
             return existing, 'replay', response
+        if existing.state in ('revoking', 'revoked'):
+            return existing, 'failed', {'error': 'This operation was reversed or is being reversed.'}
         if existing.state == 'failed':
             try:
                 response = json.loads(existing.response_json or '{}')

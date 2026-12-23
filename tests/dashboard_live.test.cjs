@@ -103,6 +103,49 @@ test('native SMS composer receives plain account text and keeps Persian and the 
     }
 });
 
+test('expiry thresholds compare exact time remaining or elapsed', () => {
+    const { sandbox } = fixture();
+    const now = 1_800_000_000_000;
+    vm.runInContext(`Date.now = () => ${now}; expiryLessThanDays = 2; expiryGreaterThanDays = 2;`, sandbox);
+    const hour = 60 * 60 * 1000;
+    const matches = (hours, expiryType = 'soon') =>
+        sandbox.matchesExpiryFilter({expiryType, expiryTimestamp: now + hours * hour});
+    const select = (...filters) => vm.runInContext(
+        `selectedExpiryFilters.clear(); ${JSON.stringify(filters)}.forEach(key => selectedExpiryFilters.add(key));`,
+        sandbox
+    );
+
+    select('lt_days');
+    assert.equal(matches(47), true);
+    assert.equal(matches(0.01, 'today'), true);
+    assert.equal(matches(48), false);
+    assert.equal(matches(-1), false);
+
+    select('gt_days');
+    assert.equal(matches(48), false);
+    assert.equal(matches(49), true);
+
+    select('expired', 'lt_days');
+    assert.equal(matches(-47, 'expired'), true);
+    assert.equal(matches(-48, 'expired'), false);
+    assert.equal(matches(47), false);
+
+    select('expired', 'gt_days');
+    assert.equal(matches(-49, 'expired'), true);
+    assert.equal(matches(-48, 'expired'), false);
+});
+
+test('All clears the expiry restriction for clients between the day limits', () => {
+    const { sandbox, template } = fixture();
+    vm.runInContext("selectedExpiryFilters.add('lt_days');", sandbox);
+    const client = {expiryType: 'normal', expiryTimestamp: Date.now() + 14 * 86400000};
+    assert.equal(sandbox.matchesExpiryFilter(client), false);
+    const dropdown = template.slice(template.indexOf('id="expiry-filter-dropdown"'));
+    const [, allAction] = dropdown.match(/data-onclick="([^"]+)"[^>]*>\{\{ _\('All'\) \}\}/);
+    vm.runInContext(allAction, sandbox);
+    assert.equal(sandbox.matchesExpiryFilter(client), true);
+});
+
 test('No Phone intersects server and expiry filters and accepts phones in either source', () => {
     const f = fixture();
     const phone = { checked: true };

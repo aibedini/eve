@@ -57,6 +57,12 @@ MAPPING = (
     ('panel/services/server_network.py', (
         ['tests.test_server_network'], [],
     )),
+    ('panel/services/xui_live.py', (
+        ['tests.test_server_network'], ['tests.test_server_polling', 'tests.test_worker_inventory'],
+    )),
+    ('panel/services/xui_api_report.py', (
+        ['tests.test_xui_api_report'], ['tests.test_certificate_monitor'],
+    )),
     ('static/server-network.js', (
         ['tests.test_server_network'], ['tests.test_ui_design_system'],
     )),
@@ -157,6 +163,12 @@ MAPPING = (
          'tests.test_subscription_ended_notice'],
         ['tests.test_subscription_cache', 'tests.test_custom_subscriptions',
          'tests.test_ui_design_system'],
+    )),
+    ('panel/services/subscription_details.py', (
+        ['tests.test_subscription_details'], ['tests.test_subscription_live_content'],
+    )),
+    ('static/sub-details.js', (
+        ['tests.test_subscription_details'], ['tests.test_ui_design_system'],
     )),
     ('panel/services/subscription_ended.py', (
         ['tests.test_subscription_ended_notice'],

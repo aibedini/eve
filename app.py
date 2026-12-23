@@ -2654,31 +2654,33 @@ def format_bytes_gb_tb(size):
     else:
         return f"{gb_val:.2f} GB"
 
+def format_remaining_span(milliseconds, lang: str = 'en'):
+    is_fa = _normalize_ui_lang(lang, default='en') == 'fa'
+    try:
+        span = max(0, int(milliseconds))
+    except (TypeError, ValueError, OverflowError):
+        span = 0
+    days, remainder = divmod(span, 86400000)
+    hours, remainder = divmod(remainder, 3600000)
+    minutes = remainder // 60000
+    if is_fa:
+        parts = []
+        if days:
+            parts.append(f"{days} روز")
+        if hours:
+            parts.append(f"{hours} ساعت")
+        if minutes and not days:
+            parts.append(f"{minutes} دقیقه")
+        return f"{' و '.join(parts)} باقی مانده" if parts else "کمتر از یک دقیقه"
+    if days:
+        return f"{days}d {hours}h left" if hours else f"{days}d left"
+    if hours:
+        return f"{hours}h {minutes}m left" if minutes else f"{hours}h left"
+    return f"{minutes}m left" if minutes else "<1m left"
+
+
 def format_remaining_days(timestamp, lang: str = 'en'):
     is_fa = _normalize_ui_lang(lang, default='en') == 'fa'
-
-    def _fmt_future(days: int, hours: int, minutes: int) -> str:
-        if is_fa:
-            parts = []
-            if days > 0:
-                parts.append(f"{days} روز")
-            if hours > 0:
-                parts.append(f"{hours} ساعت")
-            if minutes > 0 and not parts:
-                parts.append(f"{minutes} دقیقه")
-            if not parts:
-                return "امروز"
-            return f"{' و '.join(parts)} باقی مانده"
-
-        if days > 0 and hours > 0:
-            return f"{days}d {hours}h left"
-        if days > 0:
-            return f"{days}d left"
-        if hours > 0:
-            return f"{hours}h left"
-        if minutes > 0:
-            return f"{minutes}m left"
-        return "Today"
 
     def _fmt_expired(days_ago: int, hours_ago: int) -> str:
         if is_fa:
@@ -2735,10 +2737,7 @@ def format_remaining_days(timestamp, lang: str = 'en'):
             return {"text": _fmt_expired(int(days_ago), int(hours_ago)), "days": -int(days_ago), "type": "expired"}
 
         days = delta_ms // 86400000
-        hours = (delta_ms % 86400000) // 3600000
-        minutes = (delta_ms % 3600000) // 60000
-
-        text = _fmt_future(int(days), int(hours), int(minutes))
+        text = format_remaining_span(delta_ms, lang)
 
         if days == 0:
             return {"text": text, "days": 0, "type": "today"}
@@ -3700,12 +3699,12 @@ def _toggle_client_core(user, server, inbound_id: int, email: str, enable: bool)
         return False, str(exc), 400
 
 
-def _delete_client_core(user, server, inbound_id: int, email: str):
+def _delete_client_core(user, server, inbound_id: int, email: str, *, expected_uuid=None):
     """Core implementation for deleting a client; returns (ok, error, status_code)."""
-    if not _has_client_access(user, server.id, email, inbound_id=inbound_id):
+    if not expected_uuid and not _has_client_access(user, server.id, email, inbound_id=inbound_id):
         return False, "Access denied", 403
 
-    target_client = _get_cached_raw_client(server.id, inbound_id, email)
+    target_client = None if expected_uuid else _get_cached_raw_client(server.id, inbound_id, email)
 
     session_obj, error = get_xui_session(server)
     if error:
@@ -3714,7 +3713,8 @@ def _delete_client_core(user, server, inbound_id: int, email: str):
     _delete_inbound_row = None
     try:
         if not target_client:
-            inbounds, fetch_err, detected_type = fetch_inbounds(session_obj, server.host, server.panel_type)
+            read_options = {'force_fresh': True} if expected_uuid else {}
+            inbounds, fetch_err, detected_type = fetch_inbounds(session_obj, server.host, server.panel_type, **read_options)
             if fetch_err:
                 return False, "Failed to fetch inbounds", 400
 
@@ -3722,6 +3722,8 @@ def _delete_client_core(user, server, inbound_id: int, email: str):
             target_client, _delete_inbound_row = find_client(inbounds, inbound_id, email)
             if not target_client:
                 return False, "Client not found", 404
+        if expected_uuid and str(target_client.get('uuid') or target_client.get('id') or target_client.get('password') or '') != expected_uuid:
+            return False, "Account identity changed", 409
 
         client_id = target_client.get('id', target_client.get('password', email))
 

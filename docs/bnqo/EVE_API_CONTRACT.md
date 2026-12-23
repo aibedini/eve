@@ -28,6 +28,36 @@ Conventions:
   - `X-BNQO-Signature: <base64 Ed25519 signature over "<timestamp>\n" + raw body bytes>`
     (for GET with empty body, sign `"<timestamp>\n"`)
 - Server rejects requests with timestamp skew > 300 s or invalid signature.
+- Updated agents send `X-BNQO-Signature-Version: 2` and sign the ASCII string
+  `<timestamp>\nBNQO-HTTP-V2\n<agent_id>\n<METHOD>\n<path>\n<sha256(body) in lowercase hex>`.
+  The path is the API path with its leading slash and no query. Upgrade Eve
+  before upgrading agents. Legacy signatures still work for existing probes.
+  Live network reports and capacity jobs require v2. Eve claims the sequence
+  in the same transaction that stores the measurements.
+
+### Live network and capacity extension
+
+- Reports may carry `network` and `capacity` arrays. Passive samples carry
+  UTC `sampled_at`, monotonic `interval_ms`, separate interface RX/TX bit rates
+  and error/drop deltas, TCP counters, CPU/conntrack pressure, optional local
+  Xray tag rates and a `capacity_ready` flag. Eve records receipt time separately.
+- Signed link configs may provide the local IPv4, peer IPv4 override, peer ID
+  and peer Ed25519 public key. An optional service target runs only from the
+  declared side and through that host's loopback SOCKS5 port when specified.
+- The operator queues a single direction with
+  `POST /api/bnqo/links/<id>/capacity` and `{"direction":"a_to_b"}` or
+  `b_to_a`. The control plane signs a two-minute `RUN_CAPACITY` ticket
+  binding the link, identities and addresses. The receiver verifies the
+  ticket, checks its current link config, sends a fresh challenge and
+  verifies sender possession of the configured Ed25519 key. It persists job
+  replay protection before accepting test bytes and signs the byte receipt.
+  The TCP listener is opt-in. Each agent allows one active session and the
+  sender is capped at five seconds of writes and 128 MiB. Eve accepts the
+  reported result only from the queued sender.
+- `GET /api/bnqo/links/<id>/network` returns the latest samples, freshness
+  and per-direction capacity result. `?history=1` adds recent interface and
+  service points. `PATCH /api/bnqo/links/<id>` accepts `network_settings`
+  for the dashboard's named fields, including the two addresses and interfaces.
 
 ## 2. Agent API
 

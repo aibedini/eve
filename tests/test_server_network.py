@@ -1,9 +1,13 @@
 """Network rates stay distinct from byte counters and stale/unauthorized data."""
 import base64
+import json
 import os
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch, Mock
+
+import requests
 
 _db = tempfile.NamedTemporaryFile(suffix='.db', delete=False)
 _db.close()
@@ -16,9 +20,79 @@ os.environ['FLASK_ENV'] = 'development'
 
 from panel.adapters.xui import _normalize_server_status_payload
 from panel.services import server_network as network
+from panel.services import xui_live
 
 
 class NetworkRatesTests(unittest.TestCase):
+    def test_upgrade_uses_prefixed_cookie_route_and_verified_tls(self):
+        session = requests.Session()
+        session.cookies.set('3x-ui', 'example-cookie', domain='panel.example', path='/prefix', secure=True)
+        with patch('app.decrypt_server_password', return_value='login-password'), \
+             patch.object(xui_live, 'get_xui_cookie_session', return_value=session) as login, \
+             patch('websockets.sync.client.connect') as connect, \
+             patch.object(xui_live, '_consume') as consume:
+            xui_live._connect(1, ('https://panel.example:8443/prefix/', 'user', 'encrypted', 'sanaei', False),
+                              threading.Event())
+        login.assert_called_once_with('https://panel.example:8443/prefix/', 'user', 'login-password',
+                                      'sanaei', allow_insecure=False, cache=False)
+        self.assertEqual(connect.call_args.args, ('wss://panel.example:8443/prefix/ws',))
+        self.assertEqual(connect.call_args.kwargs['additional_headers'], {'Cookie': '3x-ui=example-cookie'})
+        self.assertTrue(connect.call_args.kwargs['ssl'].check_hostname)
+        self.assertIsNone(connect.call_args.kwargs['proxy'])
+        consume.assert_called_once()
+
+    def test_stream_supersedes_rest_until_stale_then_rest_resumes(self):
+        rest = dict(server_id=1, checked_at=100, sampled_at=100, upload_bps=5, download_bps=7, error=None)
+        live = dict(server_id=1, sampled_at=102, upload_bps=0, download_bps=30, source='websocket',
+                    cpu_percent=10, memory_percent=50, xray_state='running', online_count=0,
+                    online_sampled_at=101)
+        redis = Mock()
+        redis.mget.return_value = [json.dumps(rest), json.dumps(live)]
+        with patch.object(network, 'get_redis', return_value=redis), \
+             patch.dict(os.environ, {'EVE_XUI_WS_SERVERS': '1'}), \
+             patch.object(network._pool, 'submit', return_value=Mock(done=lambda: False)) as submit:
+            with patch.object(network.time, 'time', return_value=103):
+                row = network.collect_network([1], None)['servers'][0]
+            self.assertEqual((row['source'], row['online_count'], row['upload_bps']), ('websocket', 0, 0))
+            self.assertEqual((row['cpu_percent'], row['memory_percent']), (10, 50))
+            submit.assert_not_called()
+            with patch.object(network.time, 'time', return_value=111):
+                row = network.collect_network([1], None)['servers'][0]
+            self.assertEqual((row['source'], row['upload_bps']), ('rest', 5))
+            self.assertNotIn('online_count', row)
+            submit.assert_called_once()
+
+    def test_stream_keeps_online_freshness_and_publishes_only_summary(self):
+        stop = threading.Event()
+        clock = [100]
+        frames = iter([
+            '{"type":"traffic","payload":{"onlineClients":["Alice"," alice "]}}',
+            '{"type":"status","payload":{"netIO":{"up":0,"down":30},"mem":{"current":1,"total":2}}}',
+            '{"type":"traffic","payload":{"onlineClients":[123]}}',
+            '{"type":"traffic","payload":{"onlineClients":[]}}',
+        ])
+
+        def recv(timeout):
+            clock[0] += 2
+            frame = next(frames, None)
+            if frame is None:
+                stop.set()
+                raise TimeoutError
+            return frame
+
+        redis = Mock()
+        with patch.object(xui_live, '_online', {}), \
+             patch.object(xui_live, 'get_redis', return_value=redis), \
+             patch.object(xui_live.time, 'monotonic', side_effect=lambda: clock[0]), \
+             patch.object(xui_live.time, 'time', return_value=500):
+            xui_live._consume(Mock(recv=recv), 1, stop)
+            summaries = [json.loads(call.args[1]) for call in redis.set.call_args_list]
+            self.assertEqual([row['online_count'] for row in summaries], [1, 1, 0])
+            self.assertNotIn('alice', json.dumps(summaries))
+            self.assertEqual(summaries[-1]['sampled_at'], 496)
+            self.assertEqual(xui_live.online_index(1, 110), {'pairs': set(), 'emails': set()})
+            self.assertIsNone(xui_live.online_index(1, 121))
+
     def setUp(self):
         network._cache.clear()
         network._inflight.clear()

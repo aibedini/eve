@@ -38,6 +38,10 @@
         state.dataset.networkState = '';
         state.textContent = text('Waiting for network data');
         box.append(state);
+        const health = document.createElement('span');
+        health.className = 'server-network-state hidden';
+        health.dataset.networkHealth = '';
+        box.append(health);
         return box;
     }
 
@@ -65,7 +69,33 @@
             else if (row?.error === 'unsupported') state = text('Network rate unavailable in panel API');
             else if (row?.sampled_at) state = text('Network data is stale');
             else if (row?.error === 'connection' || !recent && receivedAt) state = text('Network connection unavailable');
+            if (fresh && row.source) state += row.source === 'websocket' ? ' · WebSocket' : ' · REST';
             paintMeter(box.firstChild, row, fresh, state);
+            const elapsed = now - receivedAt;
+            const enabled = box.dataset.networkDisabled !== 'true';
+            const live = enabled && row?.telemetry_age_seconds + elapsed <= 8;
+            const health = box.querySelector('[data-network-health]');
+            const stats = [];
+            if (live && Number.isFinite(row?.cpu_percent)) stats.push(`CPU ${row.cpu_percent}%`);
+            if (live && Number.isFinite(row?.memory_percent)) stats.push(`RAM ${row.memory_percent}%`);
+            health.textContent = stats.join(' · ');
+            health.classList.toggle('hidden', !stats.length);
+
+            const card = box.closest('.server-card');
+            const online = card?.querySelector('[data-online-base]');
+            if (online) {
+                const count = enabled && row?.online_age_seconds + elapsed <= 12 ? row?.online_count : null;
+                online.textContent = count == null ? online.dataset.onlineBase : text('Online: {count}').replace('{count}', count);
+                online.classList.toggle('hidden', !online.textContent);
+            }
+            const xray = card?.querySelector('[data-xray-base]');
+            if (xray) {
+                const value = (live && row?.xray_state) || xray.dataset.xrayBase;
+                xray.textContent = value ? `Xray: ${value}` : '';
+                xray.classList.toggle('hidden', !value);
+                xray.classList.toggle('active', value === 'running');
+                xray.classList.toggle('inactive', value !== 'running');
+            }
         });
         document.querySelectorAll('[data-server-network-total]').forEach(box => {
             if (!box.firstChild) box.append(createMeter());

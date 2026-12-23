@@ -9,6 +9,7 @@ from panel.adapters.xui import fetch_server_status, get_xui_session
 from panel.core.redis_client import get_redis
 from panel.extensions import db
 from panel.models import Server
+from panel.services import xui_live
 
 POLL_SECONDS = 5
 FRESH_SECONDS = 15
@@ -102,17 +103,40 @@ def collect_network(server_ids, app):
     ids = list(dict.fromkeys(server_ids))
     now = time.time()
     shared = {}
+    live = {}
+    configured = xui_live.configured_servers()
     redis = get_redis()
     if redis is not None and ids:
         try:
-            for sid, raw in zip(ids, redis.mget([f'eve:network-rate:{sid}' for sid in ids])):
+            live_ids = [sid for sid in ids if sid in configured]
+            keys = [f'eve:network-rate:{sid}' for sid in ids]
+            values = redis.mget(keys + [xui_live.cache_key(sid) for sid in live_ids])
+            now = time.time()
+            for sid, raw in zip(ids, values):
                 if raw:
                     shared[sid] = json.loads(raw)
+            for sid, raw in zip(live_ids, values[len(ids):]):
+                if not raw:
+                    continue
+                try:
+                    sample = json.loads(raw)
+                except (ValueError, RecursionError):
+                    continue
+                if isinstance(sample, dict) and type(sample.get('sampled_at')) in (float, int):
+                    if 0 <= now - sample['sampled_at'] <= xui_live.STATUS_TTL:
+                        live[sid] = sample
         except Exception:
-            shared = {}
+            live = {}
     with _lock:
         rows = [dict(shared.get(sid) or _cache.get(sid) or
                      {'server_id': sid, 'error': 'pending'}) for sid in ids]
+        for row in rows:
+            sample = live.get(row['server_id'])
+            if sample:
+                up, down = sample.get('upload_bps'), sample.get('download_bps')
+                if all(type(rate) in (int, float) and 0 <= rate < 2**63 for rate in (up, down)):
+                    row.update(upload_bps=up, download_bps=down, sampled_at=sample['sampled_at'],
+                               checked_at=now, source='websocket', error=None)
         for sid, job in list(_scheduled.items()):
             if job.done():
                 del _scheduled[sid]
@@ -124,6 +148,18 @@ def collect_network(server_ids, app):
             if sid not in _scheduled and not 0 <= now - row.get('checked_at', 0) < POLL_SECONDS:
                 _scheduled[sid] = _pool.submit(_sample, sid, app)
     for row in rows:
+        if row['server_id'] in configured:
+            row.setdefault('source', 'rest')
+        sample = live.get(row['server_id'])
+        if sample:
+            for field in ('cpu_percent', 'memory_percent', 'xray_state'):
+                row[field] = sample.get(field)
+            row['telemetry_age_seconds'] = now - sample['sampled_at']
+            online_at = sample.get('online_sampled_at')
+            count = sample.get('online_count')
+            if type(online_at) in (float, int) and 0 <= now - online_at <= xui_live.ONLINE_TTL and type(count) is int:
+                row['online_count'] = count
+                row['online_age_seconds'] = now - online_at
         stamp = row.get('sampled_at')
         row['age_seconds'] = max(0, now - stamp) if stamp is not None else None
         row['fresh'] = bool(not row.get('error') and stamp is not None

@@ -7,10 +7,11 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from flask import (
-    Blueprint, after_this_request, g, jsonify, make_response, render_template, request,
+    Blueprint, after_this_request, current_app, g, jsonify, make_response, render_template, request,
     session,
 )
 from sqlalchemy import func, or_
+from itsdangerous import BadData
 
 from panel.adapters.xui import fetch_inbounds, get_xui_session, persist_detected_panel_type
 from panel.core import subscription_cache
@@ -22,7 +23,7 @@ from panel.models import (
     UsageCounterState, UsageDaily,
 )
 from panel.routes.common import login_required
-from panel.services import subscription_layout
+from panel.services import subscription_details, subscription_layout
 from panel.services import lifecycle as lifecycle_service
 from panel.services import subscription_ended
 from panel.services.backup import _parse_int
@@ -558,6 +559,11 @@ def client_subscription(server_id, sub_id):
         return "Subscription not found", 404
 
     wants_html_view = str(request.args.get('view', '')).strip().lower() in ('1', 'true', 'yes')
+    accept = (request.headers.get('Accept') or '').lower()
+    accept_prefers_html = 'text/html' in accept or 'application/xhtml+xml' in accept
+    browser_view = wants_html_view or (
+        'mozilla' in request.user_agent.string.lower() and accept_prefers_html
+    )
 
     # Normalize subscription identifier early
     normalized_sub_id = str(sub_id).strip()
@@ -637,9 +643,23 @@ def client_subscription(server_id, sub_id):
         app.logger.warning(
             f"Live subscription fetch failed for server {server_id}: {live_error}"
         )
+        saved = subscription_details.last_page(server, normalized_sub_id) if browser_view and server.enabled else None
+        if saved:
+            client, page_lang = saved
+            client['subscription_url'] = build_public_subscription_url(
+                server.id, normalized_sub_id, request.url_root,
+            ) or request.base_url
+            client['configs'] = []
+            return _private_subscription_page(
+                client=client, apps=[], faqs=[], support={}, channels={}, announcements=[],
+                active_online_chat_script=None, backup_configs=[], sub_packages=[], renewal_recommendation=None,
+                page_lang=page_lang, server_id=server_id, sub_id=normalized_sub_id, inbound_statuses=[],
+                sub_layout=subscription_layout.page_layout(subscription_layout.load_layout()), stale_page=True,
+            )
         return "Unable to load live subscription", 502
 
     if not target_client or not target_inbound:
+        subscription_details.forget_page(server, normalized_sub_id)
         return "Subscription not found", 404
 
     client_email = target_client.get('email') or f"user-{normalized_sub_id}"
@@ -772,8 +792,6 @@ def client_subscription(server_id, sub_id):
         'clash-verge', 'clashverge', 'v2rayx', 'musedaq',
     ]
     wants_b64 = request.args.get('format', '').lower() == 'b64'
-    accept = (request.headers.get('Accept') or '').lower()
-    accept_prefers_html = ('text/html' in accept) or ('application/xhtml+xml' in accept)
     # A request is browser-like only if it BOTH sends text/html in Accept AND has a browser UA.
     # Everything else (unknown UA, no Accept, Accept:*/*, known V2Ray UA) is treated as a client app.
     is_browser_like = accept_prefers_html and ('mozilla' in user_agent)
@@ -876,6 +894,9 @@ def client_subscription(server_id, sub_id):
         "configs": configs,
         "server_name": server.name
     }
+    client_payload['details_ticket'] = subscription_details.ticket_serializer(current_app.secret_key).dumps(
+        [server.id, normalized_sub_id, client_email],
+    )
 
     apps = SubAppConfig.query.filter_by(is_enabled=True).all()
     apps_payload = [app.to_dict() for app in apps]
@@ -1148,8 +1169,8 @@ def client_subscription(server_id, sub_id):
             package['is_personalized'] = package.get('id') == recommended_id
             package['is_comfort'] = bool(comfort_id and package.get('id') == comfort_id)
 
-    _sub_html = render_template(
-        'subscription.html',
+    subscription_details.remember_page(server, normalized_sub_id, client_payload, page_lang)
+    return _private_subscription_page(
         client=client_payload,
         apps=apps_payload,
         faqs=faqs_payload,
@@ -1167,14 +1188,35 @@ def client_subscription(server_id, sub_id):
         inbound_checked_at=datetime.now(timezone.utc).isoformat(),
         sub_layout=subscription_layout.page_layout(subscription_layout.load_layout()),
     )
-    # The subscription page must be LIVE (status/usage/expiry) — never let a
-    # browser or proxy serve a stale cached copy.
-    _resp = make_response(_sub_html)
-    # This page is tokenized and private: a shared cache (CDN, WCDN, proxy) must never store it,
-    # which is also why an intermittent layout problem on this page cannot come from a stale
-    # HTML copy at an edge. See docs/performance/STATIC_ASSETS.md.
+
+
+def _private_subscription_page(**context):
+    _resp = make_response(render_template('subscription.html', **context))
     _resp.headers['Cache-Control'] = (
         'private, no-store, no-cache, must-revalidate, max-age=0')
     _resp.headers['Pragma'] = 'no-cache'
     _resp.headers['Expires'] = '0'
     return _resp
+
+
+@bp.route('/sub/details')
+@limiter.limit('30 per minute')
+def subscription_live_details():
+    ticket = request.headers.get('X-Eve-Subscription', '')
+    if not ticket or len(ticket) > 2048:
+        return jsonify(error='Subscription unavailable'), 404
+    try:
+        server_id, sub_id, email = subscription_details.ticket_serializer(current_app.secret_key).loads(
+            ticket, max_age=6 * 60 * 60,
+        )
+    except (BadData, ValueError, TypeError):
+        return jsonify(error='Subscription unavailable'), 404
+    kind = 'history' if request.args.get('kind') == 'history' else 'summary'
+    data = subscription_details.read_or_schedule(
+        current_app._get_current_object(), server_id, sub_id, email, kind,
+        refresh=kind == 'summary' and request.args.get('refresh') == '1',
+    )
+    response = jsonify(data)
+    response.status_code = 202 if data.get('pending') else 200
+    response.headers['Cache-Control'] = 'private, no-store'
+    return response

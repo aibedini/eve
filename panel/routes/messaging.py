@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 
-from flask import Blueprint, current_app, jsonify, request, session
+from flask import Blueprint, Response, current_app, jsonify, request, session
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 
 from panel.core.phone import _extract_iran_mobile_from_text
@@ -185,92 +185,131 @@ def test_sms_connection():
     Returns a ``checks`` array so the UI can show each step (DNS, TCP, /health,
     /ready) as pass/fail with an actionable explanation when something breaks.
     """
-    from app import (  # deferred: app-level helper, avoids circular import
-        _get_sms_runtime_settings, app,
-    )
+    from app import _get_sms_runtime_settings
+
+    cfg = _get_sms_runtime_settings()
+    if request.accept_mimetypes.best == 'application/x-ndjson':
+        return Response((json.dumps(event) + '\n' for event in _sms_connection_checks(cfg)),
+                        mimetype='application/x-ndjson',
+                        headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'})
+    checks = []
+    for event in _sms_connection_checks(cfg):
+        if 'check' in event:
+            checks.append(event['check'])
+        if 'result' in event:
+            result = event['result']
+            return jsonify(**result, checks=checks), 200 if result['success'] else 400
+
+
+def _sms_connection_checks(cfg):
     import socket
     from urllib.parse import urlparse
 
-    cfg = _get_sms_runtime_settings()
     base = (cfg.get('base_url') or '').strip().rstrip('/')
     api_key = (cfg.get('api_key') or '').strip()
-    timeout = int(cfg.get('timeout_seconds') or 15)
+    timeout = min(int(cfg.get('timeout_seconds') or 15), 8)
     provider_label = 'Custom HTTP' if cfg.get('provider') == 'custom_http' else 'GMweb'
-    checks = []
 
     def check(name, ok, detail=None):
-        checks.append({'name': name, 'ok': ok, 'detail': detail})
-        return ok
+        return {'check': {'name': name, 'ok': ok, 'detail': detail}}
 
-    # ── Step 1: configuration ──
-    if not base:
-        check('config', False, 'Base URL is empty — set it in the SMS Automation settings.')
-        return jsonify({'success': False, 'error': 'Base URL is not configured.', 'checks': checks}), 400
+    def failed(name, detail):
+        yield check(name, False, detail)
+        yield {'result': {'success': False, 'error': detail}}
+
+    yield {'stage': 'config'}
+    try:
+        parsed = urlparse(base)
+        host = parsed.hostname
+        port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+        if parsed.scheme not in ('http', 'https') or not host or parsed.username is not None or parsed.query or parsed.fragment:
+            raise ValueError
+    except ValueError:
+        yield from failed('config', 'Save a valid HTTP or HTTPS gateway URL in SMS Automation settings.')
+        return
     if not api_key:
-        check('config', False, 'API key is empty — set it in the SMS Automation settings.')
-        return jsonify({'success': False, 'error': 'API key is not configured.', 'checks': checks}), 400
-    check('config', True, f'{provider_label} — {base}')
+        yield from failed('config', 'Save a gateway API key in SMS Automation settings.')
+        return
+    yield check('config', True, provider_label)
 
-    # ── Step 2: DNS ──
-    parsed = urlparse(base)
-    host = parsed.hostname or ''
-    port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+    yield {'stage': 'dns'}
     try:
-        addrs = socket.getaddrinfo(host, None, socket.AF_UNSPEC, socket.SOCK_STREAM)
-        resolved_ip = addrs[0][4][0] if addrs else 'unknown'
-        check('dns', True, f'{host} → {resolved_ip}')
-    except socket.gaierror as e:
-        check('dns', False, f'Cannot resolve "{host}" — check the URL for typos or DNS settings. ({e})')
-        return jsonify({'success': False, 'error': f'DNS lookup failed for "{host}".', 'checks': checks}), 400
+        addrs = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        yield from failed('dns', 'DNS lookup failed. Check the gateway hostname and DNS records.')
+        return
+    ips = list(dict.fromkeys(address[4][0] for address in addrs))
+    yield check('dns', True, ', '.join(ips[:4]))
 
-    # ── Step 3: TCP connectivity ──
+    yield {'stage': 'tcp'}
     try:
-        sock = socket.create_connection((host, port), timeout=min(timeout, 5))
-        sock.close()
-        check('tcp', True, f'Port {port} is open on {host}.')
-    except OSError as e:
-        check('tcp', False, f'Cannot connect to {host}:{port} — firewall, wrong port, or server down. ({e})')
-        return jsonify({'success': False, 'error': f'TCP connection to {host}:{port} failed.', 'checks': checks}), 400
+        with socket.create_connection((host, port), timeout=min(timeout, 5)) as sock:
+            peer = sock.getpeername()[0]
+    except OSError:
+        yield from failed('tcp', f'Cannot open port {port}. Check the firewall, gateway port and server availability.')
+        return
+    yield check('tcp', True, f'{peer} · TCP {port}')
 
-    # ── Step 4: /health (unauthenticated) ──
-    try:
-        h = requests.get(f"{base}/health", timeout=timeout, verify=outbound_tls_verify())
-    except requests.exceptions.SSLError as e:
-        check('health', False, f'TLS/SSL error — certificate problem or HTTPS misconfiguration. ({e})')
-        return jsonify({'success': False, 'error': 'TLS/SSL error connecting to gateway.', 'checks': checks}), 400
-    except Exception as e:
-        check('health', False, f'HTTP request failed: {e}')
-        return jsonify({'success': False, 'error': f'Cannot reach gateway /health: {e}', 'checks': checks}), 400
-    if h.status_code != 200:
-        detail = _http_status_detail(h.status_code, '/health')
-        check('health', False, detail)
-        return jsonify({'success': False, 'error': detail, 'checks': checks}), 400
-    check('health', True, 'Gateway process is alive.')
-
-    # ── Step 5: /ready (authenticated) ──
-    try:
-        r = requests.get(f"{base}/ready", headers={'Authorization': f'Bearer {api_key}'},
-                         timeout=timeout, verify=outbound_tls_verify())
-    except Exception as e:
-        check('ready', False, f'HTTP request to /ready failed: {e}')
-        return jsonify({'success': False, 'error': f'Gateway reachable but /ready failed: {e}', 'checks': checks}), 400
-
-    if r.status_code == 200:
-        check('ready', True, 'Key accepted, gateway ready to send.')
-        return jsonify({'success': True, 'ready': True, 'provider': cfg.get('provider', 'gmweb'),
-                        'message': f'{provider_label} gateway reachable, key valid, and ready to send.',
-                        'checks': checks})
-    if r.status_code == 401:
-        check('ready', False, 'API key rejected (HTTP 401) — check the key in GMweb → API Keys.')
-        return jsonify({'success': False, 'error': 'Invalid API key.', 'checks': checks}), 400
-    if r.status_code == 503:
-        check('ready', True, 'Key accepted but gateway not ready yet (HTTP 503) — device may not be paired.')
-        return jsonify({'success': True, 'ready': False, 'provider': cfg.get('provider', 'gmweb'),
-                        'message': 'Gateway reachable and key valid, but it is not ready to send yet (503).',
-                        'checks': checks})
-    detail = _http_status_detail(r.status_code, '/ready')
-    check('ready', False, detail)
-    return jsonify({'success': False, 'error': detail, 'checks': checks}), 400
+    for name, headers in (('health', {}), ('auth', {'Authorization': f'Bearer {api_key}'})):
+        yield {'stage': name}
+        path = '/health' if name == 'health' else '/ready'
+        try:
+            with requests.get(base + path, headers=headers, timeout=timeout, verify=outbound_tls_verify(),
+                              allow_redirects=False, stream=True) as response:
+                status_code = response.status_code
+                info = None
+                if name == 'auth' and status_code in (200, 503):
+                    try:
+                        body = bytearray()
+                        for chunk in response.iter_content(chunk_size=4096):
+                            body.extend(chunk)
+                            if len(body) > 65536:
+                                break
+                        if len(body) <= 65536:
+                            info = json.loads(body)
+                    except (ValueError, UnicodeError):
+                        pass
+        except requests.exceptions.SSLError:
+            yield from failed(name, 'TLS verification failed. Check the HTTPS certificate, hostname and certificate chain.')
+            return
+        except requests.exceptions.Timeout:
+            yield from failed(name, f'{path} timed out. Check the gateway and reverse proxy.')
+            return
+        except requests.RequestException:
+            yield from failed(name, f'Cannot reach {path}. Check the gateway and reverse proxy.')
+            return
+        except (RuntimeError, OSError):
+            yield from failed(name, 'The server could not load its outbound TLS trust bundle.')
+            return
+        if name == 'health' and status_code == 200:
+            yield check('health', True, 'HTTP 200')
+            continue
+        declared = isinstance(info, dict) and info.get('ready') is (status_code == 200)
+        if name == 'auth' and status_code in (200, 503) and declared:
+            yield check('auth', True, 'The gateway accepted the project API key on /ready.')
+            ready = status_code == 200
+            details = info.get('status')
+            accepting = details.get('queueAccepting') if isinstance(details, dict) else None
+            if not isinstance(accepting, bool):
+                accepting = None
+            if accepting is False:
+                message = 'The gateway is currently refusing new SMS jobs. Check send power and gateway settings.'
+            elif ready:
+                message = 'Gateway and device are ready.'
+            elif accepting:
+                message = 'Device is unavailable. The gateway can still queue SMS.'
+            else:
+                message = 'The gateway responded, but the device is unavailable.'
+            yield check('ready', True if ready and accepting is not False else None, f'HTTP {status_code}. {message}')
+            yield {'result': {'success': True, 'ready': ready, 'queue_accepting': accepting,
+                              'provider': cfg.get('provider', 'gmweb'), 'message': message}}
+            return
+        detail = ('API key rejected (HTTP 401). Check the project key in the gateway settings.' if status_code == 401 else
+                  f'{path} redirected (HTTP {status_code}). Check the saved gateway URL and proxy.' if 300 <= status_code < 400 else
+                  f'{path} returned an invalid readiness response (HTTP {status_code}).' if status_code == 200 else
+                  _http_status_detail(status_code, path))
+        yield from failed(name, detail)
+        return
 
 
 def _http_status_detail(status_code, path):

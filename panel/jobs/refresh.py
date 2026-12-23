@@ -1790,7 +1790,11 @@ def _fetch_and_update_server_data_inner(server_id: int):
         counts={'servers': 1, 'inbounds': len(inbounds) if isinstance(inbounds, list) else 0,
                 'raw_client_rows': raw_client_rows, 'inflight_work': 1})
 
-    online_index, online_error = fetch_onlines(polling_session, server.host, server.panel_type)
+    from panel.services.xui_live import online_index as live_online_index
+    online_index = live_online_index(server.id) if trial is None else None
+    online_error = None
+    if online_index is None:
+        online_index, online_error = fetch_onlines(polling_session, server.host, server.panel_type)
     status_payload, status_error, _status_type = fetch_server_status(session_obj, server.host, server.panel_type)
     compatibility = resolve_server_compatibility(
         server,
@@ -1809,7 +1813,7 @@ def _fetch_and_update_server_data_inner(server_id: int):
         online_count = len(online_index.get('pairs', set())) + len(online_index.get('emails', set()))
         if status_payload is None:
             status_payload = {}
-        if status_payload.get('online_count') is None and online_count > 0:
+        if status_payload.get('online_count') is None and not online_error:
             status_payload['online_count'] = online_count
 
     if persist_detected_panel_type(server, detected_type):

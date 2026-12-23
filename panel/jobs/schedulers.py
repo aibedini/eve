@@ -2816,6 +2816,9 @@ def ensure_background_threads_started():
         if _start_worker('data_fetcher', background_data_fetcher, singleton=True):
             app.logger.info("[Redis] this worker is the data fetcher (singleton).")
             _start_worker('refresh_queue_worker', refresh_queue_worker)
+            from panel.services.xui_live import configured_servers, run_xui_live
+            if configured_servers():
+                _start_worker('xui_live', run_xui_live)
         elif PROCESS_ROLE == 'combined':
             _start_worker('snapshot_reader', snapshot_reader_worker)
             app.logger.info("[Redis] this worker reads the shared snapshot.")

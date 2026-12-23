@@ -5,6 +5,7 @@ Wire contract under test: docs/bnqo/EVE_API_CONTRACT.md
 """
 
 import base64
+import hashlib
 import json
 import os
 import tempfile
@@ -38,6 +39,7 @@ from app import (  # noqa: E402
     db,
 )
 from panel.jobs.bnqo import bnqo_scheduler_tick  # noqa: E402
+from panel.models import BnqoNetworkSample, BnqoServiceProbe  # noqa: E402
 from panel.services.bnqo_crypto import canonical_json  # noqa: E402
 
 
@@ -87,7 +89,7 @@ class BnqoTestBase(unittest.TestCase):
         self.binary_ready_patcher = mock.patch('panel.routes.bnqo._agent_binary_ready', return_value=True)
         self.binary_ready_patcher.start()
         self.addCleanup(self.binary_ready_patcher.stop)
-        for model in (BnqoMeasurement, BnqoIncident, BnqoJob, BnqoLink,
+        for model in (BnqoNetworkSample, BnqoServiceProbe, BnqoMeasurement, BnqoIncident, BnqoJob, BnqoLink,
                       BnqoAgent, BnqoEnrollToken):
             model.query.delete()
         Admin.query.delete()
@@ -468,6 +470,69 @@ class BnqoAdminApiTest(BnqoTestBase):
         resp = self.client.get(
             f'/api/bnqo/links/{link.id}/series?metric=bogus')
         self.assertEqual(resp.status_code, 400)
+
+
+class BnqoLiveNetworkTest(BnqoTestBase):
+    def _v2(self, identity, method, path, body=b''):
+        key, token, agent = identity
+        hashed = hashlib.sha256(body).hexdigest()
+        context = f'BNQO-HTTP-V2\n{agent.id}\n{method}\n{path}\n{hashed}'.encode('ascii')
+        return _signed_headers(key, token, context) | {'X-BNQO-Signature-Version': '2'}
+
+    def _report_v2(self, identity, **payload):
+        body = json.dumps(payload).encode('utf-8')
+        path = '/api/bnqo/agent/report'
+        return self.client.post(path, data=body, content_type='application/json',
+                                headers=self._v2(identity, 'POST', path, body))
+
+    def test_signed_report_path_and_capacity_workflow(self):
+        a, b, link = self._two_agents_with_link()
+        config_path = '/api/bnqo/agent/config'
+        base = f'/api/bnqo/links/{link.id}'
+        settings = {'address_a': '10.91.0.1', 'address_b': '10.91.0.2', 'interface_a': 'gre1',
+                    'interface_b': 'gre2', 'direct_port': 8388, 'service_host': 'check.example.test',
+                    'service_side': 'a', 'socks5_port': 10808, 'service_path': '/health'}
+        self.assertEqual(self.client.patch(base, json={'network_settings': settings}).status_code, 200)
+        config_headers = self._v2(a, 'GET', config_path)
+        self.assertEqual(self.client.get('/api/bnqo/agent/jobs', headers=config_headers).status_code, 401)
+        config = self.client.get(config_path, headers=config_headers).get_json()['links'][0]
+        self.assertEqual(config['local_address'], '10.91.0.1')
+        self.assertEqual(config['peer']['address'], '10.91.0.2')
+        self.assertEqual(config['profile']['service_targets'][0]['socks5_port'], 10808)
+        self.assertEqual(self.client.get(config_path, headers=self._v2(
+            b, 'GET', config_path)).get_json()['links'][0]['profile']['service_targets'], [])
+
+        stamp = datetime.utcnow().isoformat() + 'Z'
+        sample = dict(sampled_at=stamp, interval_ms=2000, capacity_ready=True, tcp={'retransmits': 2},
+                      interfaces=[dict(name='gre1', rx_bps=20000000, tx_bps=10000000,
+                                       rx_errors=0, tx_errors=0, rx_drops=0, tx_drops=0)])
+        self.assertEqual(self._report_v2(a, agent_seq=1, network=[dict(sample, interval_ms=0)]).status_code, 400)
+        for identity in (a, b):
+            self.assertEqual(self._report_v2(identity, agent_seq=1, network=[sample]).status_code, 200)
+        self.assertTrue(self._report_v2(a, agent_seq=1, network=[sample]).get_json()['duplicate'])
+        self.assertEqual(BnqoNetworkSample.query.count(), 2)
+        inventory = self.client.get('/api/bnqo/agents?network=1').get_json()['agents']
+        self.assertEqual(inventory[0]['network']['interfaces'][0]['name'], 'gre1')
+        detail = self.client.get(base + '/network?history=1').get_json()
+        self.assertTrue(detail['capacity_ready'])
+        self.assertEqual(detail['a']['points'][0]['rx'], 20000000)
+
+        queued = self.client.post(base + '/capacity', json={'direction': 'a_to_b'})
+        self.assertEqual(queued.status_code, 202)
+        self.assertEqual(self.client.post(base + '/capacity', json={'direction': 'b_to_a'}).status_code, 429)
+        jobs_path = '/api/bnqo/agent/jobs'
+        self.assertEqual(self._agent_get(jobs_path, *a[:2]).get_json()['jobs'], [])
+        job = self.client.get(jobs_path, headers=self._v2(a, 'GET', jobs_path)).get_json()['jobs'][0]
+        self.assertEqual(job['params']['receiver_id'], b[2].id)
+        result = {'job_id': job['job_id'], 'result': {
+            'sampled_at': datetime.utcnow().isoformat() + 'Z', 'bytes': 5000000,
+            'duration_ms': 1000, 'connect_ms': 10, 'tcp_rtt_us': 8000, 'retransmits': 1,
+        }}
+        self.assertEqual(self._report_v2(b, agent_seq=2, capacity=[result]).status_code, 200)
+        self.assertIsNone(self.client.get(base + '/network').get_json()['capacity']['a_to_b']['result'])
+        self.assertEqual(self._report_v2(a, agent_seq=2, capacity=[result]).status_code, 200)
+        self.assertEqual(self.client.get(base + '/network').get_json()['capacity']['a_to_b']['result']['mbps'], 40)
+        self.assertIn(b'bnqo-network-form', self.client.get(f'/pulse/links/{link.id}').data)
 
 
 class BnqoStatusEngineTest(BnqoTestBase):

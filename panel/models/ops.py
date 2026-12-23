@@ -958,6 +958,19 @@ class BnqoAgent(db.Model):
         }
 
 
+class BnqoNetworkSample(db.Model):
+    """Short-retention passive telemetry, stamped at collection and receipt."""
+    __tablename__ = 'bnqo_network_samples'
+    __table_args__ = (
+        db.Index('ix_bnqo_network_agent_sampled', 'agent_id', 'sampled_at'),
+    )
+    id = db.Column(db.Integer, primary_key=True)
+    agent_id = db.Column(db.Integer, db.ForeignKey('bnqo_agents.id', ondelete='CASCADE'), nullable=False)
+    sampled_at = db.Column(db.DateTime, nullable=False, index=True)
+    received_at = db.Column(db.DateTime, nullable=False)
+    data_json = db.Column(db.Text, nullable=False)
+
+
 class BnqoEnrollToken(db.Model):
     """One-time agent enrollment token (contract §2.1)."""
     __tablename__ = 'bnqo_enroll_tokens'
@@ -1103,6 +1116,10 @@ class BnqoServiceProbe(db.Model):
     tls_ms = db.Column(db.Float, nullable=True)
     http_status = db.Column(db.Integer, nullable=True)
     error_class = db.Column(db.String(64), nullable=True)
+    agent_id = db.Column(db.Integer, db.ForeignKey('bnqo_agents.id', ondelete='SET NULL',
+                                                  name='fk_bnqo_service_probe_agent'), nullable=True)
+    response_ms = db.Column(db.Float, nullable=True)
+    download_mbps = db.Column(db.Float, nullable=True)
 
     def to_dict(self):
         return {
@@ -1239,6 +1256,10 @@ class BnqoJob(db.Model):
     status = db.Column(db.String(16), default='pending')                 # pending / acked / failed
     error_class = db.Column(db.String(64), nullable=True)
     result_received_at = db.Column(db.DateTime, nullable=True)
+    capacity_link_id = db.Column(db.Integer, db.ForeignKey('bnqo_links.id', ondelete='CASCADE',
+                                                          name='fk_bnqo_jobs_capacity_link'),
+                                 nullable=True, index=True)
+    result_json = db.Column(db.Text, nullable=True)
 
     def params(self):
         try:

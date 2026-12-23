@@ -22,6 +22,15 @@
         add: ['Create account', 'ساخت حساب'], edit: ['Edit account', 'ویرایش حساب'],
         jobQueued: ['Queued', 'در صف'], jobRunning: ['Running', 'در حال اجرا'],
         jobFinished: ['Finished', 'پایان‌یافته'], jobUncertain: ['Outcome unknown', 'نتیجه نامشخص'],
+        jobCancelled: ['Cancelled', 'لغو شد'], cancelJob: ['Cancel request', 'لغو درخواست'],
+        jobRevoked: ['Reversed', 'برگشت‌خورده'], jobRevoking: ['Reversal needs verification', 'برگشت نیاز به تأیید دارد'],
+        revokeJob: ['Reverse operation', 'برگشت عملیات'],
+        confirmDelete: ['Delete the account created by this purchase?', 'اکانتی که با این خرید ساخته شد حذف شود؟'],
+        confirmRenewReversal: ['Restore the previous expiration, quota, and enabled status?',
+            'تاریخ انقضا، سقف حجم و وضعیت فعال‌بودن به حالت قبل از تمدید برگردد؟'],
+        reversalPayment: ['Wallet debits are refunded. Bank transfers are reviewed manually.',
+            'مبلغ کسرشده به همان کیف پول برمی‌گردد و واریز بانکی دستی بررسی می‌شود.'],
+        jobAlreadyStarted: ['The request already started. Refresh to see the outcome.', 'اجرای درخواست شروع شده است. برای دیدن نتیجه، وضعیت را به‌روز کنید.'],
         currentEmpty: ['No active operations.', 'عملیات فعالی وجود ندارد.'],
         noMatch: ['No matching operations.', 'عملیات منطبقی پیدا نشد.'],
         activityChecked: ['{count} operations · Last refreshed {time}', '{count} عملیات · آخرین به‌روزرسانی {time}'],
@@ -346,11 +355,13 @@
         const queued = new Map([...activeJobs, ...watchedJobs]);
         const current = [], history = [];
         for (const op of operations.values()) {
+            if (queued.get(op.operation_id)?.state === 'queued') continue;
             (op.pending || queued.has(op.operation_id) ? current : history).push(op);
             queued.delete(op.operation_id);
         }
         current.push(...queued.values());
-        history.push(...finishedJobs.filter(job => !queued.has(job.job_id) && !operations.has(job.job_id)));
+        history.push(...finishedJobs.filter(job => !queued.has(job.job_id)
+            && (job.state === 'cancelled' || !operations.has(job.job_id))));
         return {current, history};
     }
 
@@ -362,29 +373,32 @@
             .filter(op => !search || (op.email + ' ' + (op.operation_id || op.job_id)).toLowerCase().includes(search))
             .sort((a, b) => (b.created_at || b.finished_at || '').localeCompare(a.created_at || a.finished_at || ''));
         // Leave focused rows intact between polls, including keyboard navigation.
-        const signature = JSON.stringify(rows.map(op => [op.operation_id || op.job_id, op.state, op.jobState, op.final_state, op.sms, op.updated_at]));
+        const signature = JSON.stringify(rows.map(op => [op.operation_id || op.job_id, op.state, op.jobState, op.final_state, op.sms, op.updated_at, op.revocable]));
         if (list.dataset.signature !== signature) {
             const focusedId = document.activeElement?.dataset.renewOperation;
             list.dataset.signature = signature; list.replaceChildren();
             rows.forEach(op => {
-                const row = document.createElement(op.operation_id ? 'button' : 'div');
+                const row = document.createElement(op.operation_id && !op.revocable ? 'button' : 'div');
                 row.className = 'renew-activity-row';
-                if (op.operation_id) {
+                if (row.tagName === 'BUTTON') {
                     row.type = 'button';
                     row.dataset.renewOperation = op.operation_id;
                 }
                 const icon = document.createElement('span'); icon.setAttribute('aria-hidden', 'true');
                 const vm = op.operation_id ? view(op, Date.now()) : {
                     title: t(op.action || 'activity'),
-                    tone: op.state === 'uncertain' ? 'warning' : op.state === 'done' ? 'neutral' : 'primary',
+                    tone: op.state === 'uncertain' ? 'warning'
+                        : ['done', 'cancelled'].includes(op.state) ? 'neutral' : 'primary',
                 };
                 mark(icon, vm.tone, vm.tone === 'primary');
                 const content = document.createElement('span'); content.className = 'renew-activity-row-content';
                 const name = document.createElement('strong'); name.dir = 'ltr'; name.textContent = op.email;
                 const summary = document.createElement('span'); summary.textContent = vm.title;
                 const status = document.createElement('small');
-                status.textContent = t(op.operation_id ? notificationView(op).key : {
+                status.textContent = t(op.state === 'revoked' ? 'jobRevoked'
+                    : op.state === 'revoking' ? 'jobRevoking' : op.operation_id ? notificationView(op).key : {
                     queued:'jobQueued', running:'jobRunning', done:'jobFinished', uncertain:'jobUncertain',
+                    cancelled:'jobCancelled',
                 }[op.state]);
                 content.append(name, summary, status);
                 const when = op.created_at || op.finished_at;
@@ -393,7 +407,32 @@
                     date.textContent = new Date(when).toLocaleString(fa ? 'fa-IR' : 'en-GB', {timeZone:'Asia/Tehran', dateStyle:'short', timeStyle:'short'});
                     content.appendChild(date);
                 }
-                row.append(icon, content); list.appendChild(row);
+                row.append(icon, content);
+                if (op.job_id && op.state === 'queued' && ['add', 'renew'].includes(op.action)) {
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'btn btn-outline';
+                    button.textContent = t('cancelJob');
+                    button.addEventListener('click', () => cancelQueuedJob(op.job_id, button));
+                    row.appendChild(button);
+                }
+                if (op.revocable) {
+                    if (op.operation_id) {
+                        const details = document.createElement('button');
+                        details.type = 'button';
+                        details.className = 'btn btn-outline';
+                        details.textContent = t('details');
+                        details.dataset.renewOperation = op.operation_id;
+                        row.appendChild(details);
+                    }
+                    const button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'btn btn-danger';
+                    button.textContent = t('revokeJob');
+                    button.addEventListener('click', () => revokeJob(op, button));
+                    row.appendChild(button);
+                }
+                list.appendChild(row);
             });
             if (focusedId) [...list.children].find(el => el.dataset.renewOperation === focusedId)?.focus();
         }
@@ -406,6 +445,48 @@
         text('renew-activity-count', count > 50 ? '50+' : count);
         toggle('renew-activity-count', count > 0);
         updateActivityIndicator();
+    }
+
+    async function cancelQueuedJob(id, button) {
+        button.disabled = true;
+        try {
+            await request('/api/client-jobs/' + encodeURIComponent(id) + '/cancel', {method:'POST'});
+            watchedJobs.delete(id);
+            activeJobs.delete(id);
+            cancelLocalOperation(id);
+            await refresh(true);
+            window.showToast?.(t('jobCancelled'));
+        } catch (error) {
+            await refresh(true);
+            window.showToast?.(error.status === 409 ? t('jobAlreadyStarted') : explainError(error), 'error');
+        } finally {
+            button.disabled = false;
+        }
+    }
+
+    async function revokeJob(operation, button) {
+        const prompt = t(operation.action === 'add' ? 'confirmDelete' : 'confirmRenewReversal');
+        if (!window.confirm(prompt + '\n' + t('reversalPayment'))) return;
+        const id = operation.operation_id || operation.job_id;
+        button.disabled = true;
+        try {
+            await request('/api/client-operations/' + encodeURIComponent(id) + '/revoke', {method:'POST'});
+            window.showToast?.(t('jobRevoked'));
+        } catch (error) {
+            window.showToast?.(error.message, 'error');
+        } finally {
+            await refresh(true);
+            button.disabled = false;
+        }
+    }
+
+    function cancelLocalOperation(id) {
+        operations.delete(id);
+        if (selected === id) {
+            selected = null;
+            if (visible(root)) show(activity);
+        }
+        renderHistory();
     }
 
     function updateActivityIndicator() {
@@ -502,7 +583,7 @@
         }
         if (readOutcome && ![401,403,429].includes(status) && status < 500 && (data.verify || data.final_state)) return data;
         if (!response.ok || status >= 400 || !data.success) {
-            const error = new Error(t('network'));
+            const error = new Error(data.error || t('network'));
             error.status = status; error.code = data.code;
             error.retryAfterMs = retryDelay(response.headers.get('Retry-After'));
             error.retryAt = Date.now() + error.retryAfterMs;
@@ -755,6 +836,7 @@
             }
             renderHistory();
         },
+        cancelLocalOperation,
         accept, refresh, open, close, recheck, view, syncSendDialog,
     };
     schedule(0);

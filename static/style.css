@@ -3145,6 +3145,31 @@ html[data-theme="light"] .package-price {
     overscroll-behavior: contain;
 }
 
+.sms-connection-dialog.modal {
+    width: min(600px, calc(100% - 32px));
+    margin: auto;
+    padding: 0;
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    overflow: hidden;
+}
+
+.sms-connection-dialog.modal:not([open]) { display: none; }
+.sms-connection-dialog::backdrop { background: color-mix(in srgb, var(--bg-dark) 80%, transparent); }
+.sms-connection-dialog .modal-header { gap: 12px; }
+.sms-connection-steps { list-style: none; padding: 0; margin: 12px 0; }
+.sms-connection-steps li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+    align-items: baseline;
+    padding-block: 8px;
+    border-bottom: 1px solid var(--border-color);
+}
+.sms-connection-steps .field-note { grid-column: 1 / -1; margin: 0; overflow-wrap: anywhere; }
+.sms-connection-steps .field-note:empty { display: none; }
+.sms-connection-steps .badge[data-state="running"] { color: var(--primary); }
+
 .admin-credit-amount small {
     margin: 20px;
 }
@@ -4974,6 +4999,24 @@ html[data-theme="light"] .server-icon {
 .server-network-total .server-network-metric { flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; }
 .server-network-total .server-network-label { font-size: 0.65rem; }
 .server-network-total .server-network-metric strong { font-size: 0.8rem; white-space: nowrap; }
+
+.server-card .server-api-diagnostics {
+    padding: 8px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--bg-dark);
+    font-size: .8rem;
+}
+.server-card .server-api-diagnostics summary { cursor: pointer; color: var(--text-primary); }
+.server-card .server-api-diagnostics ul { margin: 0; padding: 0; list-style: none; }
+.server-card .server-api-diagnostics li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-block: 5px;
+    border-block-start: 1px solid var(--border-color);
+}
 .servers-section .server-header { flex-direction: row; align-items: center; }
 .servers-section .server-meta { gap: 6px; }
 .servers-section .server-meta .badge { white-space: nowrap; }
@@ -7460,6 +7503,41 @@ html[dir="rtl"] .royalty-table .royalty-cell-select .checkbox-label { padding-ri
 .bnqo-how-step { display: flex; flex-direction: column; gap: 5px; }
 .bnqo-how-step a { color: var(--primary); text-decoration: none; font-weight: 600; }
 .bnqo-how-step a:hover { text-decoration: underline; }
+.bnqo-network h4 { margin: 0 0 8px; }
+.bnqo-network h5 { margin: 0 0 6px; font-size: .9rem; }
+.bnqo-network-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+    gap: 12px;
+    margin-block: 12px;
+}
+.bnqo-network-end, .bnqo-network fieldset {
+    min-width: 0;
+    padding: 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    background: var(--bg-dark);
+    overflow-wrap: anywhere;
+}
+.bnqo-network legend { padding-inline: 5px; font-weight: 600; }
+.bnqo-network-disclosure { margin-block: 8px 12px; }
+.bnqo-network-disclosure summary {
+    min-height: 44px;
+    align-content: center;
+    font-weight: 600;
+    cursor: pointer;
+}
+.bnqo-network .btn, .bnqo-network .form-group input, .bnqo-network .form-select { min-height: 44px; }
+.bnqo-network-values {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    gap: 6px 12px;
+    margin-block: 8px;
+    font-size: .875rem;
+}
+.bnqo-network-values dt { color: var(--text-secondary); }
+.bnqo-network-values dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
+.bnqo-network-chart { position: relative; height: 220px; margin-block: 12px 20px; }
 .bnqo-metrics { margin-top: 16px; color: var(--text-secondary); font-size: .8rem; line-height: 1.65; }
 .bnqo-metrics summary { color: var(--text-primary); cursor: pointer; font-weight: 600; }
 .bnqo-metrics ul { margin: 10px 0 0; padding-inline-start: 20px; }
@@ -7729,6 +7807,55 @@ html[data-theme="light"] .subscription-page .sub-platform-tabs button.active {
     background: var(--bg-card-hover);
 }
 html[data-theme="light"] .subscription-page .sub-platform-tabs button:not(.active) { color: var(--text-secondary); }
+
+.subscription-page .sub-live-progress {
+    display: block;
+    width: 100%;
+    height: 12px;
+    margin-block: 8px 24px;
+    appearance: none;
+    overflow: hidden;
+    border: 1px solid var(--border-color);
+    border-radius: 9999px;
+    background: var(--bg-dark);
+    color: var(--primary);
+}
+
+.subscription-page .sub-live-progress::-webkit-progress-bar { background: var(--bg-dark); }
+.subscription-page .sub-live-progress::-webkit-progress-value { background: var(--primary); }
+.subscription-page .sub-live-progress::-moz-progress-bar { background: var(--primary); }
+.subscription-page .sub-details-meta { margin-block-start: 12px; }
+.subscription-page .sub-format-links { margin-block: 0 20px; }
+.subscription-page .sub-details-line,
+.subscription-page .sub-cycle-list li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-block: 8px;
+    border-block-start: 1px solid var(--border-color);
+    color: var(--text-primary);
+    font-size: .8rem;
+}
+
+.subscription-page .sub-details-actions { display: flex; gap: 6px; }
+.subscription-page .sub-details-line .btn { min-block-size: 40px; padding: 6px 10px; }
+.subscription-page .sub-details-line .field-note { margin: 0; }
+.subscription-page .sub-details-line.hidden,
+.subscription-page .sub-format-links.hidden { display: none; }
+.subscription-page .sub-details-cycles {
+    margin-block-end: 16px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 10px;
+    background: var(--bg-dark);
+    color: var(--text-primary);
+}
+
+.subscription-page .sub-details-cycles summary { cursor: pointer; padding-block: 4px; font-size: .875rem; }
+.subscription-page .sub-cycle-list { margin-block-start: 8px; }
+.subscription-page #sub-cycle-state:empty { display: none; }
 @media (max-width: 639px) {
     .sub-inbound-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
     .sub-inbound-card { padding: .5rem; gap: .3rem; }

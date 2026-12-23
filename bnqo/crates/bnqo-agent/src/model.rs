@@ -14,6 +14,12 @@ pub struct AgentToml {
     pub state_dir: String,
     #[serde(default = "default_bind_port")]
     pub bind_port: u16,
+    /// Opt in after restricting the TCP listener to the configured peers.
+    #[serde(default)]
+    pub capacity_enabled: bool,
+    /// Optional local, Xray StatsService-only API port.
+    pub xray_stats_port: Option<u16>,
+    pub xray_binary: Option<String>,
     #[serde(default = "default_role")]
     pub role: String,
     /// Enroll token; the BNQO_ENROLL_TOKEN env var takes precedence.
@@ -44,7 +50,7 @@ fn default_poll() -> u64 {
     10
 }
 fn default_report_flush() -> u64 {
-    10
+    5
 }
 fn default_skew() -> u64 {
     300
@@ -65,12 +71,16 @@ pub struct CpConfig {
     pub links: Vec<LinkConfig>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct LinkConfig {
     pub link_id: u64,
     #[serde(default)]
     pub name: String,
     pub peer: PeerInfo,
+    #[serde(default)]
+    pub peer_id: Option<u64>,
+    #[serde(default)]
+    pub local_address: Option<String>,
     /// This agent's sending direction on the link: "a_to_b" or "b_to_a".
     pub direction: String,
     pub session_seed: String, // 64 hex chars
@@ -78,16 +88,18 @@ pub struct LinkConfig {
     pub profile: Profile,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct PeerInfo {
     #[serde(default)]
     pub name: String,
     pub address: String,
     #[serde(default = "default_bind_port")]
     pub port: u16,
+    #[serde(default)]
+    pub pubkey: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct Profile {
     #[serde(default = "default_interval")]
     pub interval_ms: u64,
@@ -135,7 +147,7 @@ fn default_icmp_interval() -> u64 {
     30
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct ServiceTargetCfg {
     pub name: String,
     pub host: String,
@@ -144,6 +156,12 @@ pub struct ServiceTargetCfg {
     pub tls: bool,
     #[serde(default = "default_icmp_interval")]
     pub interval_sec: u64,
+    #[serde(default)]
+    pub socks5_port: Option<u16>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub sample_bytes: Option<u32>,
 }
 
 // ---------- jobs (§2.3) ----------
@@ -153,10 +171,14 @@ pub const JOB_TYPE_WHITELIST: &[&str] = &[
     "RUN_ICMP_PROBE",
     "RUN_TCP_PROBE",
     "COLLECT_HOST_SNAPSHOT",
+    "RUN_CAPACITY",
 ];
 
 #[derive(Debug, Clone)]
 pub struct ValidatedJob {
+    pub signed: serde_json::Value,
+    pub config_version: u64,
+    pub expires_at: chrono::DateTime<chrono::Utc>,
     pub job_id: String,
     pub job_type: String,
     pub params: serde_json::Value,
@@ -201,6 +223,9 @@ pub struct IcmpRec {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ServiceProbeRec {
+    pub sampled_at: String,
+    pub response_ms: Option<f64>,
+    pub download_mbps: Option<f64>,
     pub link_id: u64,
     pub target_name: String,
     pub ok: bool,
@@ -238,6 +263,8 @@ pub struct JobAckRec {
 /// Items the batcher accumulates between report flushes.
 #[derive(Debug, Clone)]
 pub enum TelemetryItem {
+    Network(crate::network::NetworkSample),
+    Capacity { job_id: String, result: crate::capacity::ResultSample },
     Measurement(MeasurementRec),
     Icmp(IcmpRec),
     ServiceProbe(ServiceProbeRec),

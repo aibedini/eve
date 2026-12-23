@@ -137,6 +137,7 @@ from panel.models.ops import (
     BnqoIncident,
     BnqoRollup,
     BnqoJob,
+    BnqoNetworkSample,
 )
 
 __all__ = [name for name in dir() if not name.startswith('_')]

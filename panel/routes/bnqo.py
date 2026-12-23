@@ -6,6 +6,7 @@ Wire contract: docs/bnqo/EVE_API_CONTRACT.md (Phase 1, normative).
 - Pages under /pulse/links* — login_required, templates rendered by the UI track.
 """
 import json
+from ipaddress import ip_address
 import re
 import secrets
 import shlex
@@ -29,6 +30,7 @@ from panel.models import (
     BnqoJob,
     BnqoLink,
     BnqoMeasurement,
+    BnqoNetworkSample,
     BnqoRollup,
     BnqoRoute,
     BnqoRouteHop,
@@ -39,9 +41,13 @@ from panel.security import client_ip, digest_presented_token, hash_bearer_token
 from panel.services.bnqo_crypto import (
     decode_pubkey,
     get_cp_pubkey_b64,
+    request_signature_v2_context,
     session_seed_hex,
     sign_canonical,
     verify_with_signature,
+)
+from panel.services.bnqo_network import (
+    INTERFACE_NAME, NETWORK_LIVE_SECONDS, network_sample_rows,
 )
 
 bp = Blueprint('bnqo', __name__)
@@ -69,6 +75,8 @@ MAX_MEASUREMENTS_PER_BATCH = 500
 MAX_SERVICE_PROBES_PER_BATCH = 200
 MAX_MTR_RESULTS_PER_BATCH = 50
 MAX_JOB_ACKS_PER_BATCH = 200
+CAPACITY_BYTE_LIMIT = 128 * 1024 * 1024
+CAPACITY_JOB_TYPE = 'RUN_CAPACITY'
 MAX_MTR_HOPS = 64
 SERIES_MAX_POINTS = 500
 SERIES_RAW_CAP_HOURS = 7 * 24          # raw measurements kept ≤ 7 days per query
@@ -108,12 +116,12 @@ def _parse_ts(value):
         text = text[:-1] + '+00:00'
     try:
         parsed = datetime.fromisoformat(text)
-    except ValueError:
+        if parsed.tzinfo is not None:
+            from datetime import timezone
+            parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+        return parsed
+    except (ValueError, OverflowError):
         return None
-    if parsed.tzinfo is not None:
-        from datetime import timezone
-        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
-    return parsed
 
 
 def _is_int(value):
@@ -214,8 +222,13 @@ def _bnqo_agent_required(view):
         import time as _time
         if abs(int(_time.time()) - ts) > 300:
             return _err('timestamp_skew', 'timestamp skew exceeds 300 seconds', 401)
+        request.max_content_length = 6 * 1024 * 1024
         body = request.get_data() or b''
-        if not verify_with_signature(agent.pubkey, timestamp, signature, body):
+        version = request.headers.get('X-BNQO-Signature-Version', '1')
+        if version not in ('1', '2'):
+            return _err('invalid_signature', 'unsupported signature version', 401)
+        signed = request_signature_v2_context(agent.id, request.method, request.path, body) if version == '2' else body
+        if not verify_with_signature(agent.pubkey, timestamp, signature, signed):
             return _err('invalid_signature', 'invalid request signature', 401)
         agent.last_seen_at = datetime.utcnow()
         agent.last_ip = client_ip()
@@ -311,20 +324,31 @@ def bnqo_agent_config(agent):
     links = []
     for link in _agent_links(agent):
         peer = _link_peer(link, agent)
+        if peer is None or not peer.enabled:
+            continue
         is_a = link.agent_a_id == agent.id
+        profile = link.profile()
+        local_side, remote_side = ('a', 'b') if is_a else ('b', 'a')
+        profile['service_targets'] = [
+            target for target in profile.get('service_targets', [])
+            if target.get('from_side', local_side) == local_side
+        ]
         links.append({
             'link_id': link.id,
             'name': link.name,
             'peer': {
                 'name': peer.name if peer else None,
-                'address': peer.address if peer else None,
+                'address': profile.get(f'address_{remote_side}') or (peer.address if peer else None),
                 'port': peer.port if peer else None,
+                'pubkey': peer.pubkey,
             },
+            'local_address': profile.get(f'address_{local_side}'),
+            'peer_id': peer.id if peer else None,
             # Direction this agent probes in, from the link's A→B perspective.
             'direction': 'a_to_b' if is_a else 'b_to_a',
             # Same seed for both agents of the link → identical HKDF keys.
             'session_seed': session_seed_hex(link.id),
-            'profile': link.profile(),
+            'profile': profile,
         })
     payload = {
         'config_version': agent.config_version or 0,
@@ -349,6 +373,8 @@ def bnqo_agent_jobs(agent):
             .all())
     out = []
     for job in jobs:
+        if job.type == CAPACITY_JOB_TYPE and request.headers.get('X-BNQO-Signature-Version') != '2':
+            continue
         item = {
             'job_id': job.job_id,
             'type': job.type,
@@ -423,7 +449,7 @@ def _validate_icmp(entry, agent, fallback_window):
     }
 
 
-def _validate_service_probe(entry, agent):
+def _validate_service_probe(entry, agent, now):
     if not isinstance(entry, dict):
         raise ValueError('service probe must be an object')
     link = _agent_owns_link(agent, entry.get('link_id'))
@@ -433,10 +459,14 @@ def _validate_service_probe(entry, agent):
     if not isinstance(ok, bool):
         raise ValueError('invalid ok flag')
     return link, {
+        'agent_id': agent.id,
+        'created_at': min(now + timedelta(seconds=5), _parse_ts(entry.get('sampled_at')) or now),
         'target_name': _req_str(entry.get('target_name'), 64, 'target_name'),
         'ok': ok,
         'tcp_ms': _opt_float(entry.get('tcp_ms'), 0.0, 10 ** 7),
         'tls_ms': _opt_float(entry.get('tls_ms'), 0.0, 10 ** 7),
+        'response_ms': _opt_float(entry.get('response_ms'), 0.0, 10 ** 7),
+        'download_mbps': _opt_float(entry.get('download_mbps'), 0.0, 10 ** 7),
         'http_status': _opt_int(entry.get('http_status'), 0, 999),
         'error_class': _opt_str(entry.get('error_class'), 64),
     }
@@ -492,30 +522,57 @@ def bnqo_agent_report(agent):
 
     now = datetime.utcnow()
     sent_at = _parse_ts(data.get('sent_at')) or now
+    signed_v2 = request.headers.get('X-BNQO-Signature-Version') == '2'
+
+    def kept(entries):
+        # A buffered report can outlive a link it used to monitor.
+        for entry in entries:
+            if signed_v2 and isinstance(entry, dict) and _is_int(entry.get('link_id')):
+                if db.session.get(BnqoLink, entry['link_id']) is None:
+                    continue
+            yield entry
+
     try:
+        # Claim the sequence in the transaction storing the samples, including on concurrent retries.
+        claimed = db.session.execute(
+            update(BnqoAgent).where(BnqoAgent.id == agent.id, BnqoAgent.enabled.is_(True),
+                                   or_(BnqoAgent.last_seq < agent_seq, BnqoAgent.last_seq.is_(None)))
+            .values(last_seq=agent_seq),
+            execution_options={'synchronize_session': False},
+        )
+        if claimed.rowcount != 1:
+            db.session.rollback()
+            return jsonify({'accepted': True, 'agent_seq': agent_seq, 'duplicate': True})
+        if signed_v2:
+            db.session.add_all(network_sample_rows(data.get('network', []), agent.id, now, _parse_ts))
         # Secure-UDP measurement windows.
-        latest_data_at = None
-        for entry in measurements:
+        for entry in kept(measurements):
             link, row = _validate_measurement(entry, agent)
             db.session.add(BnqoMeasurement(link_id=link.id, **row))
-            if latest_data_at is None or row['window_end'] > latest_data_at:
-                latest_data_at = row['window_end']
+            if link.last_data_at is None or row['window_end'] > link.last_data_at:
+                link.last_data_at = row['window_end']
         # ICMP summaries → measurement rows with source='icmp'.
-        for entry in icmp:
+        for entry in kept(icmp):
             link, row = _validate_icmp(entry, agent, sent_at)
             db.session.add(BnqoMeasurement(link_id=link.id, **row))
         # Service-target probes.
-        for entry in service_probes:
-            link, row = _validate_service_probe(entry, agent)
+        for entry in kept(service_probes):
+            link, row = _validate_service_probe(entry, agent, now)
             db.session.add(BnqoServiceProbe(link_id=link.id, **row))
         # Latest host-metrics snapshot lives on the agent row.
         host_json = _validate_host_snapshot(data.get('host'))
         # MTR diagnostic results → route + hops.
-        for entry in mtr_results:
+        for entry in kept(mtr_results):
             _persist_mtr_result(agent, entry, now)
         # Job acknowledgements.
         for entry in job_acks:
             _apply_job_ack(agent, entry, now)
+        if signed_v2:
+            results = data.get('capacity', [])
+            if not isinstance(results, list) or len(results) > MAX_JOB_ACKS_PER_BATCH:
+                raise ValueError('invalid capacity results')
+            for entry in results:
+                _apply_capacity_result(agent, entry, now)
     except PermissionError as exc:
         db.session.rollback()
         return _err('link_not_assigned', str(exc), 403)
@@ -525,11 +582,6 @@ def bnqo_agent_report(agent):
 
     if host_json is not None:
         agent.host_json = host_json
-    agent.last_seq = agent_seq
-    if latest_data_at is not None:
-        for link in _agent_links(agent):
-            if link.last_data_at is None or latest_data_at > link.last_data_at:
-                link.last_data_at = latest_data_at
     db.session.commit()
     return jsonify({'accepted': True, 'agent_seq': agent_seq, 'duplicate': False})
 
@@ -591,8 +643,42 @@ def _apply_job_ack(agent, entry, now):
     job = BnqoJob.query.filter_by(job_id=job_id, agent_id=agent.id).first()
     if job is None:
         return  # ack for an unknown/expired job: ignore, do not fail the batch
+    if job.type == CAPACITY_JOB_TYPE and (job.status != 'pending' or status != 'failed'):
+        return
     job.status = 'failed' if status == 'failed' else 'acked'
     job.error_class = error_class
+    job.result_received_at = now
+
+
+def _apply_capacity_result(agent, entry, now):
+    if not isinstance(entry, dict) or not isinstance(entry.get('result'), dict):
+        raise ValueError('invalid capacity result')
+    job = BnqoJob.query.filter_by(job_id=_req_str(entry.get('job_id'), 40, 'job_id'),
+                                  agent_id=agent.id, type=CAPACITY_JOB_TYPE, status='pending').first()
+    if job is None:
+        return
+    result = entry['result']
+    stamp = _parse_ts(result.get('sampled_at'))
+    if stamp is None:
+        raise ValueError('invalid capacity result timestamp')
+    if not job.created_at - timedelta(seconds=30) <= stamp <= job.expires_at + timedelta(seconds=30):
+        job.status = 'failed'
+        job.error_class = 'test-clock-skew'
+        job.result_received_at = now
+        return
+    size = _req_int(result.get('bytes'), 1, CAPACITY_BYTE_LIMIT)
+    duration = _req_int(result.get('duration_ms'), 1, 12_000)
+    job.result_json = json.dumps({
+        'sampled_at': _iso(stamp),
+        'bytes': size,
+        'duration_ms': duration,
+        'mbps': size * 8 / duration / 1000,
+        'hit_byte_limit': size == CAPACITY_BYTE_LIMIT,
+        'connect_ms': _req_int(result.get('connect_ms'), 0, 3_000),
+        'tcp_rtt_us': _opt_int(result.get('tcp_rtt_us'), 0, 2**32 - 1),
+        'retransmits': _opt_int(result.get('retransmits'), 0, 2**32 - 1),
+    })
+    job.status = 'acked'
     job.result_received_at = now
 
 
@@ -603,10 +689,30 @@ def _apply_job_ack(agent, entry, now):
 @login_required
 def bnqo_admin_agents():
     agents, meta = paginate_query(BnqoAgent.query.order_by(BnqoAgent.id.asc()))
+    live = {}
+    if agents and request.args.get('network') == '1':
+        now = datetime.utcnow()
+        latest_id = (db.select(BnqoNetworkSample.id).where(BnqoNetworkSample.agent_id == BnqoAgent.id)
+                     .order_by(BnqoNetworkSample.sampled_at.desc(), BnqoNetworkSample.id.desc()).limit(1)
+                     .correlate(BnqoAgent).scalar_subquery())
+        samples = (db.session.query(BnqoNetworkSample).select_from(BnqoAgent)
+                   .join(BnqoNetworkSample, BnqoNetworkSample.id == latest_id)
+                   .filter(BnqoAgent.id.in_([agent.id for agent in agents]), BnqoAgent.enabled.is_(True)))
+        for sample in samples:
+            interfaces = json.loads(sample.data_json)['interfaces']
+            names = sorted(interfaces, key=lambda name: max(interfaces[name]['rx_bps'],
+                                                            interfaces[name]['tx_bps']), reverse=True)[:2]
+            live[sample.agent_id] = {
+                'sampled_at': _iso(sample.sampled_at),
+                'live': -5 <= (now - sample.sampled_at).total_seconds() <= NETWORK_LIVE_SECONDS,
+                'interfaces': [{'name': name, 'rx_bps': interfaces[name]['rx_bps'],
+                                'tx_bps': interfaces[name]['tx_bps']} for name in names],
+            }
     return jsonify({'agents': [
         {key: value for key, value in agent.to_dict().items()
          if key in ('id', 'name', 'role', 'address', 'port', 'enabled',
                     'version', 'last_seen_at', 'last_ip', 'config_version')}
+        | ({'network': live.get(agent.id)} if request.args.get('network') == '1' else {})
         for agent in agents
     ], **meta})
 
@@ -637,9 +743,11 @@ def bnqo_admin_enroll_token_create():
     db.session.commit()
     origin = request.url_root.rstrip('/')
     install_command = (
-        f'curl -fsSL {origin}/static/app-files/bnqo/install.sh -o /tmp/bnqo-install.sh'
-        f' && sudo BNQO_EVE_URL={origin} BNQO_ENROLL_TOKEN={raw_token}'
-        ' bash /tmp/bnqo-install.sh'
+        'bnqo_installer=$(mktemp) && '
+        f'curl -fsSL --proto =https --proto-redir =https {shlex.quote(origin + "/static/app-files/bnqo/install.sh")}'
+        ' -o "$bnqo_installer"'
+        f' && sudo BNQO_EVE_URL={shlex.quote(origin)} BNQO_ENROLL_TOKEN={raw_token} BNQO_ROLE={role}'
+        ' bash "$bnqo_installer"'
     )
     return jsonify({
         'token': raw_token,
@@ -654,6 +762,8 @@ def bnqo_admin_agent_revoke(agent_id):
     agent = db.session.get(BnqoAgent, agent_id)
     if agent is None:
         return _err('agent_not_found', 'agent not found', 404)
+    for link in _agent_links(agent):
+        _bump_agents_config_version(_link_peer(link, agent))
     agent.enabled = False
     db.session.commit()
     return jsonify({'agent': agent.to_dict()})
@@ -680,6 +790,20 @@ def _validate_profile(profile):
         merged['icmp_count'] = _req_int(profile['icmp_count'], 1, 100)
     if 'icmp_interval_sec' in profile:
         merged['icmp_interval_sec'] = _req_int(profile['icmp_interval_sec'], 5, 3600)
+    for side in ('a', 'b'):
+        address = _opt_str(profile.get(f'address_{side}'), 64)
+        if address:
+            parsed = ip_address(address)
+            if parsed.version != 4 or parsed.is_unspecified or parsed.is_loopback or parsed.is_multicast:
+                raise ValueError('link addresses must be unicast IPv4 assigned to the agents')
+            merged[f'address_{side}'] = str(parsed)
+        interface = _opt_str(profile.get(f'interface_{side}'), 15)
+        if interface:
+            if not INTERFACE_NAME.fullmatch(interface):
+                raise ValueError('invalid interface name')
+            merged[f'interface_{side}'] = interface
+    if merged.get('address_a') and merged['address_a'] == merged.get('address_b'):
+        raise ValueError('path addresses must be different')
     if 'service_targets' in profile:
         targets = profile['service_targets']
         if not isinstance(targets, list) or len(targets) > 32:
@@ -688,13 +812,31 @@ def _validate_profile(profile):
         for target in targets:
             if not isinstance(target, dict):
                 raise ValueError('invalid service target')
-            clean_targets.append({
+            host = _req_str(target.get('host'), 253, 'target host')
+            if not re.fullmatch(r'[A-Za-z0-9._:-]+', host):
+                raise ValueError('invalid target host')
+            cleaned = {
                 'name': _req_str(target.get('name'), 64, 'target name'),
-                'host': _req_str(target.get('host'), 255, 'target host'),
+                'host': host,
                 'port': _req_int(target.get('port'), 1, 65535),
                 'tls': bool(target.get('tls')),
                 'interval_sec': _req_int(target.get('interval_sec', 30), 5, 3600),
-            })
+            }
+            if target.get('from_side') is not None:
+                if target['from_side'] not in ('a', 'b'):
+                    raise ValueError('invalid service probe side')
+                cleaned['from_side'] = target['from_side']
+            if target.get('socks5_port') is not None:
+                if not cleaned['tls'] or not cleaned.get('from_side'):
+                    raise ValueError('SOCKS5 checks require HTTPS and one source agent')
+                cleaned['socks5_port'] = _req_int(target['socks5_port'], 1, 65535)
+                path = _opt_str(target.get('path'), 256) or '/'
+                if not path.startswith('/') or any(not 33 <= ord(char) <= 126 for char in path):
+                    raise ValueError('invalid HTTPS test path')
+                cleaned['path'] = path
+                if target.get('sample_bytes') is not None:
+                    cleaned['sample_bytes'] = _req_int(target['sample_bytes'], 16384, 1048576)
+            clean_targets.append(cleaned)
         merged['service_targets'] = clean_targets
     return merged
 
@@ -763,6 +905,29 @@ def bnqo_admin_link_update(link_id):
         if 'profile' in data:
             link.profile_json = json.dumps(
                 _validate_profile(data.get('profile')), ensure_ascii=False)
+        if 'network_settings' in data:
+            settings = data['network_settings']
+            if not isinstance(settings, dict):
+                raise ValueError('invalid network settings')
+            profile = link.profile()
+            for key in ('address_a', 'address_b', 'interface_a', 'interface_b'):
+                profile[key] = settings.get(key)
+            targets = [target for target in profile.get('service_targets', [])
+                       if target.get('name') not in ('customer-path', 'direct-tcp')]
+            if settings.get('service_host'):
+                targets.append({
+                    'name': 'customer-path', 'host': settings['service_host'], 'port': 443,
+                    'tls': True, 'from_side': settings.get('service_side'),
+                    'socks5_port': _req_int(settings.get('socks5_port'), 1, 65535),
+                    'path': settings.get('service_path'), 'sample_bytes': settings.get('sample_bytes'),
+                    'interval_sec': 60 if settings.get('sample_bytes') else 30,
+                })
+            if settings.get('direct_port'):
+                host = settings.get('address_b') or (link.agent_b.address if link.agent_b else None)
+                targets.append({'name': 'direct-tcp', 'host': host, 'port': settings['direct_port'],
+                                'tls': False, 'from_side': 'a', 'interval_sec': 30})
+            profile['service_targets'] = targets
+            link.profile_json = json.dumps(_validate_profile(profile), ensure_ascii=False)
         if 'enabled' in data:
             if not isinstance(data['enabled'], bool):
                 raise ValueError('enabled must be boolean')
@@ -797,6 +962,132 @@ def bnqo_admin_link_diagnose(link_id):
     jobs = enqueue_diagnostic_mtr(link)
     db.session.commit()
     return jsonify({'job_ids': [job.job_id for job in jobs]})
+
+
+def _network_end(agent, interface, now, history):
+    if agent is None:
+        return None
+    query = BnqoNetworkSample.query.filter_by(agent_id=agent.id)
+    latest = query.order_by(BnqoNetworkSample.sampled_at.desc(), BnqoNetworkSample.id.desc()).first()
+    side = {'name': agent.name, 'role': agent.role, 'live': False, 'sample': None, 'points': []}
+    if latest is None:
+        return side
+    age = (now - latest.sampled_at).total_seconds()
+    side['live'] = bool(agent.enabled and -5 <= age <= NETWORK_LIVE_SECONDS)
+    side['sample'] = json.loads(latest.data_json) | {
+        'sampled_at': _iso(latest.sampled_at), 'received_at': _iso(latest.received_at),
+    }
+    if history and interface:
+        rows = (query.filter(BnqoNetworkSample.sampled_at >= now - timedelta(minutes=15))
+                .order_by(BnqoNetworkSample.sampled_at.desc(), BnqoNetworkSample.id.desc()).limit(450).all())
+        for row in reversed(rows):
+            rates = json.loads(row.data_json)['interfaces'].get(interface)
+            side['points'].append({'t': _iso(row.sampled_at),
+                                   'rx': rates['rx_bps'] if rates else None,
+                                   'tx': rates['tx_bps'] if rates else None})
+    return side
+
+
+@bp.route('/api/bnqo/links/<int:link_id>/network')
+@login_required
+def bnqo_admin_link_network(link_id):
+    link = db.session.get(BnqoLink, link_id)
+    if link is None:
+        return _err('link_not_found', 'link not found', 404)
+    now = datetime.utcnow()
+    profile = link.profile()
+    history = request.args.get('history') == '1'
+    a = _network_end(link.agent_a, profile.get('interface_a'), now, history)
+    b = _network_end(link.agent_b, profile.get('interface_b'), now, history)
+    ready = bool(link.enabled and profile.get('address_a') and profile.get('address_b')
+                 and all(end and end['live'] and end['sample']['capacity_ready'] for end in (a, b)))
+    capacity = {}
+    for direction, sender, source, destination in (
+        ('a_to_b', link.agent_a_id, profile.get('address_a'), profile.get('address_b')),
+        ('b_to_a', link.agent_b_id, profile.get('address_b'), profile.get('address_a')),
+    ):
+        recent = (BnqoJob.query.filter_by(capacity_link_id=link.id, agent_id=sender)
+                  .order_by(BnqoJob.id.desc()).limit(30))
+        latest = None
+        result = None
+        for job in recent:
+            params = job.params()
+            if (params.get('source'), params.get('destination')) != (source, destination):
+                continue
+            if latest is None:
+                latest = {
+                    'status': 'expired' if job.status == 'pending' and job.expires_at <= now else job.status,
+                    'error': job.error_class,
+                }
+            if job.result_json:
+                result = json.loads(job.result_json)
+                break
+        capacity[direction] = {'latest': latest, 'result': result}
+    probes = {}
+    for target in profile.get('service_targets', []):
+        if target['name'] not in ('customer-path', 'direct-tcp'):
+            continue
+        sender_id = link.agent_a_id if target['from_side'] == 'a' else link.agent_b_id
+        rows = (BnqoServiceProbe.query.filter_by(link_id=link.id, target_name=target['name'],
+                                                agent_id=sender_id)
+                .filter(BnqoServiceProbe.created_at >= now - timedelta(minutes=15))
+                .order_by(BnqoServiceProbe.created_at.desc(), BnqoServiceProbe.id.desc())
+                .limit(40 if history else 1).all())
+        probes[target['name']] = [
+            {'t': _iso(row.created_at), 'ok': row.ok, 'tcp_ms': row.tcp_ms,
+             'response_ms': row.response_ms, 'download_mbps': row.download_mbps,
+             'http_status': row.http_status, 'error': row.error_class,
+             'live': -5 <= (now - row.created_at).total_seconds() <= 2 * target['interval_sec']}
+            for row in rows
+        ]
+    return jsonify({'a': a, 'b': b, 'capacity': capacity, 'capacity_ready': ready,
+                    'probes': probes, 'now': _iso(now)})
+
+
+@bp.route('/api/bnqo/links/<int:link_id>/capacity', methods=['POST'])
+@login_required
+def bnqo_admin_link_capacity(link_id):
+    data = request.get_json(silent=True)
+    direction = data.get('direction') if isinstance(data, dict) else None
+    if direction not in BNQO_DIRECTIONS:
+        return _err('invalid_payload', 'select a test direction', 400)
+    link = db.session.get(BnqoLink, link_id)
+    if link is None:
+        return _err('link_not_found', 'link not found', 404)
+    now = datetime.utcnow()
+    profile = link.profile()
+    if not link.enabled or not profile.get('address_a') or not profile.get('address_b'):
+        return _err('capacity_unavailable', 'enable the link and set both test IPs', 409)
+    agent_ids = sorted([link.agent_a_id, link.agent_b_id])
+    # Serialize overlapping requests even when two links share an endpoint.
+    for agent_id in agent_ids:
+        db.session.execute(update(BnqoAgent).where(BnqoAgent.id == agent_id)
+                           .values(config_version=BnqoAgent.config_version))
+    for agent in (link.agent_a, link.agent_b):
+        side = _network_end(agent, None, now, False)
+        if not side or not side['live'] or not side['sample']['capacity_ready']:
+            return _err('capacity_unavailable', 'both agents need live telemetry and enabled TCP capacity', 409)
+    overlapping = (BnqoJob.query.join(BnqoLink, BnqoJob.capacity_link_id == BnqoLink.id)
+                   .filter(or_(BnqoLink.agent_a_id.in_(agent_ids), BnqoLink.agent_b_id.in_(agent_ids)),
+                           BnqoJob.created_at >= now - timedelta(minutes=2)).first())
+    if overlapping:
+        return _err('capacity_busy', 'wait two minutes between tests sharing an agent', 429)
+    src, dst = ('a', 'b') if direction == 'a_to_b' else ('b', 'a')
+    sender, receiver = (link.agent_a, link.agent_b) if src == 'a' else (link.agent_b, link.agent_a)
+    job = BnqoJob(
+        job_id='job_' + secrets.token_hex(16),
+        agent_id=sender.id,
+        type=CAPACITY_JOB_TYPE,
+        capacity_link_id=link.id,
+        params_json=json.dumps({'link_id': link.id, 'sender_id': sender.id, 'receiver_id': receiver.id,
+                                'source': profile[f'address_{src}'], 'destination': profile[f'address_{dst}']}),
+        expires_at=now + timedelta(seconds=120),
+        config_version=sender.config_version or 0,
+        status='pending',
+    )
+    db.session.add(job)
+    db.session.commit()
+    return jsonify({'job_id': job.job_id}), 202
 
 
 def _downsample(points, cap=SERIES_MAX_POINTS):
@@ -948,5 +1239,10 @@ def bnqo_link_detail_page(link_id):
     link = db.session.get(BnqoLink, link_id)
     if link is None:
         abort(404)
+    profile = link.profile()
+    targets = {target['name']: target for target in profile.get('service_targets', [])}
     return render_template('bnqo_link_detail.html', link_id=link_id,
+                           network_profile=profile, network_agents={'a': link.agent_a, 'b': link.agent_b},
+                           customer_probe=targets.get('customer-path', {}),
+                           direct_probe=targets.get('direct-tcp', {}),
                            **_page_shell_context())

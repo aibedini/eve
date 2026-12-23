@@ -4,6 +4,7 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from json import dumps
 from runpy import run_path
 from unittest.mock import patch
 
@@ -18,7 +19,7 @@ import sqlalchemy as sa  # noqa: E402
 from alembic.migration import MigrationContext  # noqa: E402
 from alembic.operations import Operations  # noqa: E402
 from app import app, db  # noqa: E402
-from panel.models import Admin, Server  # noqa: E402
+from panel.models import Admin, ClientOperation, RenewalEvent, Server  # noqa: E402
 from panel.services import client_mutation_queue as queue  # noqa: E402
 
 
@@ -33,6 +34,7 @@ class ClientMutationQueueTests(unittest.TestCase):
         with app.app_context():
             db.create_all()
             queue.Job.query.delete()
+            ClientOperation.query.delete()
             if db.session.get(Server, 7) is None:
                 db.session.add(Server(id=7, name='queue-test', host='https://example.invalid',
                                       username='unused', password='unused'))
@@ -123,6 +125,86 @@ class ClientMutationQueueTests(unittest.TestCase):
         self.assertEqual(finished['finished_jobs'][0]['email'], 'user2')
         self.assertEqual(finished['finished_jobs'][0]['state'], 'done')
         self.assertNotIn('private', str(finished))
+
+    def test_owner_can_cancel_queued_add_but_cannot_cancel_running_renewal(self):
+        self.assertEqual(self.enqueue(1, 'new', action='add', payload={'email': 'new'}).status_code, 202)
+        self.assertEqual(self.enqueue(2, 'existing').status_code, 202)
+        url = '/api/client-jobs/client-operation-1'
+        self.assertEqual(self.clients[1].post(url + '/cancel').status_code, 404)
+        for _ in range(2):
+            self.assertEqual(self.clients[0].post(url + '/cancel').get_json(),
+                             {'success': True, 'state': 'cancelled'})
+        self.assertEqual(self.clients[0].get(url).get_json()['state'], 'cancelled')
+        with app.app_context():
+            claim = queue._claim_job(set(), set())
+            self.assertEqual(db.session.get(queue.Job, claim[0]).public_id, 'client-operation-2')
+            self.assertIsNone(queue.Job.query.filter_by(public_id='client-operation-1').one().request_data)
+        running = self.clients[0].post('/api/client-jobs/client-operation-2/cancel')
+        self.assertEqual(int(running.headers.get('X-Eve-Status', running.status_code)), 409)
+
+    def test_completed_renewal_can_restore_terms_and_refund_once(self):
+        before = dict(expiryTime=12345, totalGB=100, enable=False, status='ok')
+        current = dict(id='original', subId='subscription', expiryTime=67890, totalGB=200, enable=True)
+        with app.app_context():
+            actor = db.session.get(Admin, self.actors[0])
+            actor.credit = 20
+            db.session.add(ClientOperation(
+                idempotency_key='test-reverse-renew', request_hash='unused', action='renew',
+                admin_id=actor.id, server_id=7, inbound_id=1, client_email='existing', state='completed',
+                credit_reserved=True, amount=50,
+                expected_json=dumps({'expected': current, 'context': {
+                    'before_evidence': before, 'reversal_client_uuid': 'original',
+                }}),
+            ))
+            db.session.commit()
+        url = '/api/client-operations/test-reverse-renew/revoke'
+        self.assertEqual(self.clients[1].post(url).status_code, 404)
+        with patch('panel.services.client_reversal.xui.get_xui_session', return_value=(object(), None)), \
+                patch('panel.services.client_reversal.xui.server_is_v3', return_value=False), \
+                patch('panel.services.client_reversal._live', side_effect=[
+                    (True, dict(current, id='replacement'), {}),
+                    (True, current, {}), (True, dict(before, id='original'), {}),
+                ]), patch('panel.services.client_reversal._write_terms') as write, \
+                patch('app.patch_cached_client'):
+            denied = self.clients[0].post(url)
+            self.assertEqual(int(denied.headers.get('X-Eve-Status', denied.status_code)), 409)
+            self.assertTrue(self.clients[0].post(url).get_json()['success'])
+            self.assertTrue(self.clients[0].post(url).get_json()['success'])
+            write.assert_called_once()
+            self.assertEqual(write.call_args.args[-1], before)
+        with app.app_context():
+            self.assertEqual(db.session.get(Admin, self.actors[0]).credit, 70)
+            self.assertEqual(ClientOperation.query.one().state, 'revoked')
+            self.assertIsNotNone(RenewalEvent.query.filter_by(client_uuid='original').first())
+
+    def test_completed_purchase_stays_unrefunded_until_deletion_is_verified(self):
+        with app.app_context():
+            actor = db.session.get(Admin, self.actors[0])
+            actor.credit = 20
+            db.session.add(ClientOperation(
+                idempotency_key='test-reverse-purchase', request_hash='unused', action='add_client',
+                admin_id=actor.id, server_id=7, inbound_id=1, client_email='new', state='completed',
+                credit_reserved=True, amount=50,
+                expected_json=dumps({'expected': {'client_uuid': 'original'}}),
+            ))
+            db.session.commit()
+        url = '/api/client-operations/test-reverse-purchase/revoke'
+        with patch('panel.services.client_reversal.xui.get_xui_session', return_value=(object(), None)), \
+                patch('panel.services.client_reversal.xui.server_is_v3', return_value=False), \
+                patch('panel.services.client_reversal._live', side_effect=[
+                    (True, {'id': 'original'}, {}), (False, None, None), (True, None, None),
+                ]), patch('app._delete_client_core') as delete, patch('app.remove_cached_client'):
+            unverified = self.clients[0].post(url)
+            self.assertEqual(int(unverified.headers.get('X-Eve-Status', unverified.status_code)), 409)
+            with app.app_context():
+                self.assertEqual(db.session.get(Admin, self.actors[0]).credit, 20)
+                self.assertEqual(ClientOperation.query.one().state, 'revoking')
+            self.assertTrue(self.clients[0].post(url).get_json()['success'])
+            self.assertTrue(self.clients[0].post(url).get_json()['success'])
+            delete.assert_called_once()
+            self.assertEqual(delete.call_args.kwargs['expected_uuid'], 'original')
+        with app.app_context():
+            self.assertEqual(db.session.get(Admin, self.actors[0]).credit, 70)
 
     def test_edit_membership_and_fields_run_in_order_for_the_same_job(self):
         response = self.enqueue(4, 'old', action='edit', payload={

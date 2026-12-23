@@ -3319,6 +3319,9 @@
                     return new Response(JSON.stringify(job.result.body), {status: 200,
                         headers: {'Content-Type': 'application/json', 'X-Eve-Status': job.result.status}});
                 }
+                if (job.state === 'cancelled') {
+                    return new Response(JSON.stringify({success: false, code: 'client_job_cancelled'}));
+                }
                 if (job.state === 'uncertain') {
                     return new Response(JSON.stringify({success: false, code: 'client_job_uncertain',
                         error: _t('The operation was interrupted. Check the account before trying again.')}));
@@ -4506,6 +4509,10 @@
                 const preview = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
                 data = { success: false, error: _t('Server error (HTTP {v1}){v2}', {v1: response.status, v2: preview ? ': ' + preview : ''}) };
             }
+            if (data.code === 'client_job_cancelled') {
+                window.EveRenewals.cancelLocalOperation(operationId);
+                return;
+            }
             if (!isCurrent() || !window.EveRenewals.isOpen(operationId)) {
                 if (data.success) applyClientMutation(data, {serverId, inboundId, email});
                 const localFailure = !data.success && !data.final_state && !data.verify;
@@ -5682,6 +5689,7 @@
                 data = { success: false, error: _t('Server error (HTTP {v1}){v2}', {v1: response.status, v2: preview ? ': ' + preview : ''}) };
             }
 
+            if (data.code === 'client_job_cancelled') return;
             if (data.success) {
                 showToast(_t('Client created successfully'));
 
@@ -6051,28 +6059,6 @@ Connection links
         else badge.classList.add('hidden');
     }
 
-    function toggleAllExpiryFilters() {
-        const allKeys = ['not_started', 'unlimited', 'expired', 'today', 'lt_days', 'gt_days'];
-        const allSelected = allKeys.every(k => selectedExpiryFilters.has(k));
-
-        if (allSelected) {
-            selectedExpiryFilters.clear();
-        } else {
-            allKeys.forEach(k => selectedExpiryFilters.add(k));
-            const daysInput = document.getElementById('expiry-lt-days');
-            const parsed = parseInt(daysInput?.value || '', 10);
-            expiryLessThanDays = Number.isFinite(parsed) && parsed > 0 ? parsed : 7;
-            const gtDaysInput = document.getElementById('expiry-gt-days');
-            const gtParsed = parseInt(gtDaysInput?.value || '', 10);
-            expiryGreaterThanDays = Number.isFinite(gtParsed) && gtParsed > 0 ? gtParsed : 30;
-        }
-
-        updateExpiryFilterLabel();
-        updateExpiryFilterCount();
-        syncExpiryFilterCheckboxes();
-        applyFilters();
-    }
-
     function syncExpiryFilterCheckboxes() {
         const map = {
             not_started: 'expiry-filter-not-started',
@@ -6164,8 +6150,8 @@ Connection links
 
         const type = String(client.expiryType || '').toLowerCase();
         const expiryTs = Number(client.expiryTimestamp || 0);
-        const now = Date.now();
-        const isExpired = (type === 'expired') || (expiryTs > 0 && expiryTs < now);
+        const daysLeft = (expiryTs - Date.now()) / 86400000;
+        const isExpired = expiryTs > 0 ? daysLeft <= 0 : type === 'expired';
 
         const expiredSelected = selectedExpiryFilters.has('expired');
         const ltSelected = selectedExpiryFilters.has('lt_days');
@@ -6178,8 +6164,8 @@ Connection links
             if (!isExpired) return false;
             if (expiryTs <= 0) return false;
 
-            const daysSinceExpiry = Math.ceil((now - expiryTs) / 86400000);
-            if (ltSelected && !(daysSinceExpiry > 0 && daysSinceExpiry < expiryLessThanDays)) return false;
+            const daysSinceExpiry = -daysLeft;
+            if (ltSelected && !(daysSinceExpiry < expiryLessThanDays)) return false;
             if (gtSelected && !(daysSinceExpiry > expiryGreaterThanDays)) return false;
             return true;
         }
@@ -6188,23 +6174,11 @@ Connection links
         if (selectedExpiryFilters.has('not_started') && type === 'start_after_use') return true;
         if (selectedExpiryFilters.has('unlimited') && type === 'unlimited') return true;
         if (selectedExpiryFilters.has('expired') && isExpired) return true;
-        if (selectedExpiryFilters.has('today') && type === 'today') return true;
+        if (selectedExpiryFilters.has('today') && type === 'today' && !isExpired) return true;
 
-        if (selectedExpiryFilters.has('lt_days')) {
-            if (expiryTs > now && type !== 'expired' && type !== 'start_after_use' && type !== 'unlimited' && type !== 'today') {
-                const daysLeft = Math.ceil((expiryTs - now) / 86400000);
-                if (daysLeft > 0 && daysLeft < expiryLessThanDays) return true;
-            }
-        }
-
-        if (selectedExpiryFilters.has('gt_days')) {
-            if (expiryTs > now && type !== 'expired' && type !== 'start_after_use' && type !== 'unlimited' && type !== 'today') {
-                const daysLeft = Math.ceil((expiryTs - now) / 86400000);
-                if (daysLeft > expiryGreaterThanDays) return true;
-            }
-        }
-
-        return false;
+        return expiryTs > 0 && daysLeft > 0 &&
+            ((ltSelected && daysLeft < expiryLessThanDays) ||
+             (gtSelected && daysLeft > expiryGreaterThanDays));
     }
 
     // Close dropdown when clicking outside

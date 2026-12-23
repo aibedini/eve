@@ -225,7 +225,7 @@ def doctor_summary():
 
     try:
         from panel.models import Server
-        from panel.services import xui_compat
+        from panel.services import xui_api_report, xui_compat
         # Per-panel compatibility: which version was detected, which profile is
         # active, how it was detected, whether it is certified and whether the
         # credentials are usable. A panel whose management cannot work because of
@@ -256,6 +256,7 @@ def doctor_summary():
                 if (compat.certification != xui_compat.CERT_SUPPORTED
                         or compat.warnings):
                     degraded += 1
+            row['api_capabilities'] = xui_api_report.cached_report(srv)
             panels.append(row)
         checks['panel_compatibility'] = {
             'state': 'ok' if degraded == 0 else 'warning',

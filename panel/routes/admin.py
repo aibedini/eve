@@ -957,6 +957,22 @@ def download_server_xui_backup(server_id):
     )
 
 
+@bp.route('/api/servers/<int:server_id>/api-capabilities', methods=['GET'])
+@limiter.limit('12 per minute')
+@permission_required('servers.read')
+def server_api_capabilities(server_id):
+    from app import get_accessible_servers
+    from panel.services.xui_api_report import inspect_api
+
+    visible = get_accessible_servers(current_admin())
+    server = next((row for row in visible if row.id == server_id and not row.hidden), None)
+    if server is None:
+        return jsonify(error='Server unavailable'), 404
+    response = jsonify(inspect_api(server))
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
 @bp.route('/api/servers/<int:server_id>/panel-info', methods=['GET'])
 @login_required
 @permission_required('servers.read')

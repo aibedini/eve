@@ -106,6 +106,48 @@ class TransportHealthRouteTests(unittest.TestCase):
     def _body(self, response):
         return json.loads(response.data.decode('utf-8'))
 
+    def test_connection_stream_reports_progress_and_offline_queue_acceptance(self):
+        from panel.routes import messaging
+
+        response = mock.MagicMock()
+        response.status_code = 503
+        response.__enter__.return_value = response
+        response.iter_content.return_value = iter([b'{"ready": false,', b'"status": {"queueAccepting": true}}'])
+        healthy = mock.MagicMock()
+        healthy.status_code = 200
+        healthy.__enter__.return_value = healthy
+        with mock.patch.object(app_module, '_get_sms_runtime_settings', return_value={
+                'base_url': 'https://gateway.example', 'api_key': API_KEY}), \
+                mock.patch('socket.getaddrinfo', return_value=[(0, 0, 0, '', ('192.0.2.9', 443))]), \
+                mock.patch('socket.create_connection') as tcp, \
+                mock.patch.object(messaging.requests, 'get', side_effect=[healthy, response]) as http:
+            tcp.return_value.__enter__.return_value.getpeername.return_value = ('192.0.2.9', 443)
+            result = self.client.post('/api/sms/test-connection', headers={'Accept': 'application/x-ndjson'})
+            events = [json.loads(line) for line in result.data.splitlines()]
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.headers['X-Accel-Buffering'], 'no')
+        self.assertEqual([event['stage'] for event in events if 'stage' in event],
+                         ['config', 'dns', 'tcp', 'health', 'auth'])
+        self.assertEqual([event['check']['name'] for event in events if 'check' in event],
+                         ['config', 'dns', 'tcp', 'health', 'auth', 'ready'])
+        self.assertFalse(events[-1]['result']['ready'])
+        self.assertTrue(events[-1]['result']['queue_accepting'])
+        self.assertNotIn(API_KEY, result.get_data(as_text=True))
+        self.assertEqual(http.call_args_list[0].kwargs['headers'], {})
+        self.assertEqual(http.call_args_list[1].kwargs['headers'], {'Authorization': f'Bearer {API_KEY}'})
+        self.assertFalse(http.call_args_list[1].kwargs['allow_redirects'])
+
+    def test_connection_returns_safe_failure_for_invalid_saved_url(self):
+        with mock.patch.object(app_module, '_get_sms_runtime_settings', return_value={
+                'base_url': f'https://user:{API_KEY}@gateway.example:bad', 'api_key': API_KEY}), \
+                mock.patch('socket.getaddrinfo') as dns:
+            response = self.client.post('/api/sms/test-connection')
+        self.assertEqual(int(response.headers.get('X-Eve-Status') or response.status_code), 400)
+        self.assertFalse(response.json['success'])
+        self.assertEqual(response.json['checks'][0]['name'], 'config')
+        self.assertNotIn(API_KEY, response.get_data(as_text=True))
+        dns.assert_not_called()
+
     # ── case 3: GMweb down ────────────────────────────────────────────────────
 
     def test_gmweb_down_is_reported_as_unreachable(self):
@@ -146,9 +188,9 @@ class TransportHealthRouteTests(unittest.TestCase):
         self.assertEqual(body['probe_state'], 'scope_denied')
         self.assertIn('transport:read', body['diagnostic'])
 
-    def test_a_5xx_is_reported_as_unreachable(self):
+    def test_a_5xx_is_reported_as_a_gateway_server_error(self):
         body = self._body(self._call(response=_response(503)))
-        self.assertEqual(body['probe_state'], 'gmweb_unreachable')
+        self.assertEqual(body['probe_state'], 'server_error')
 
     def test_the_failure_verdicts_are_all_distinct(self):
         states = set()

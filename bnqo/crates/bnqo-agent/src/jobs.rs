@@ -137,12 +137,18 @@ async fn run_tcp(job: ValidatedJob, ctx: Arc<JobContext>) {
         port,
         tls,
         http_get: tls,
+        socks5_port: None,
+        path: "/".into(),
+        sample_bytes: None,
     };
     let r = service::probe(&target, Duration::from_secs(5)).await;
     let err = r.error_class.clone();
     emit(
         &ctx,
         TelemetryItem::ServiceProbe(ServiceProbeRec {
+            sampled_at: crate::model::utc_now_iso(),
+            response_ms: r.response_ms,
+            download_mbps: r.download_mbps,
             link_id,
             target_name: target.name.clone(),
             ok: r.ok,

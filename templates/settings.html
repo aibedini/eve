@@ -1437,11 +1437,26 @@
                     </div>
                     <div class="sms-settings-actions">
                         <a class="btn btn-outline" href="{{ url_for('pages.sms_center_page') }}#overview">{{ _('Open SMS Center') }}</a>
-                        <button id="sms-test-connection" class="btn btn-secondary" data-onclick="testSmsConnectionSettings()">{{ _('Test Connection') }}</button>
+                        <button type="button" id="sms-test-connection" class="btn btn-secondary" aria-haspopup="dialog" data-onclick="testSmsConnectionSettings()">{{ _('Test Connection') }}</button>
                         <button id="sms-test-send" class="btn btn-primary" data-onclick="sendTestSms()">{{ _('Send Test SMS') }}</button>
                         <span id="sms-quick-probe-badge" class="hidden" style="font-size:0.78rem;padding:4px 10px;border-radius:6px;font-weight:500;white-space:nowrap;"></span>
                     </div>
                 </div>
+
+                <dialog id="sms-connection-dialog" class="modal sms-connection-dialog" aria-labelledby="sms-connection-title">
+                    <div class="modal-header">
+                        <h2 id="sms-connection-title">{{ 'بررسی اتصال درگاه پیامک' if panel_lang == 'fa' else 'SMS Gateway Diagnostics' }}</h2>
+                        <form method="dialog"><button type="submit" class="modal-close" aria-label="{{ _('Close') }}" autofocus>&times;</button></form>
+                    </div>
+                    <div class="modal-body">
+                        <p class="field-note">{{ 'آزمون با تنظیمات ذخیره‌شده اجرا می‌شود. برای بررسی مقادیر جدید، ابتدا آن‌ها را ذخیره کنید.' if panel_lang == 'fa' else 'This test uses saved settings. Save any edits before testing them.' }}</p>
+                        <p id="sms-connection-summary" class="field-note" role="status"></p>
+                        <ol id="sms-connection-steps" class="sms-connection-steps"></ol>
+                        <div class="form-actions">
+                            <button type="button" id="sms-connection-retry" class="btn btn-primary" data-onclick="testSmsConnectionSettings()">{{ _('Test Connection') }}</button>
+                        </div>
+                    </div>
+                </dialog>
 
                 <div class="form-group" style="background: var(--bg-dark); border: 1px solid var(--border-color); border-radius: 10px; padding: 12px;">
                     <strong>{{ _('Send a test SMS') }}</strong>
@@ -1471,7 +1486,7 @@
                     </div>
                     <div class="form-group">
                         <label>{{ _('GMweb Project API Key') }}</label>
-                        <input type="text" id="sms-api-key" class="form-control" value="{{ sms_gmweb_api_key }}" placeholder="gmw_...">
+                        <input type="password" id="sms-api-key" class="form-control" value="{{ sms_gmweb_api_key }}" placeholder="gmw_..." autocomplete="off">
                     </div>
                     <div class="form-group">
                         <label>{{ _('GMweb Timeout (seconds)') }}</label>
@@ -1487,7 +1502,7 @@
                     </div>
                     <div class="form-group">
                         <label>{{ _('Custom Gateway API Key') }}</label>
-                        <input type="text" id="sms-custom-api-key" class="form-control" value="{{ sms_custom_api_key }}" placeholder="{{ _('Enter Bearer API key') }}">
+                        <input type="password" id="sms-custom-api-key" class="form-control" value="{{ sms_custom_api_key }}" placeholder="{{ _('Enter Bearer API key') }}" autocomplete="off">
                     </div>
                     <div class="form-group">
                         <label>{{ _('Custom Gateway Timeout (seconds)') }}</label>
@@ -1831,7 +1846,7 @@
                                 </div>
                                 <div class="sms-audit-tabs" role="group" aria-label="{{ _('Activity type') }}">
                                     <button type="button" class="sms-audit-tab" id="sms-tab-decisions" data-onclick="setSmsAuditMode('decisions')">{{ _('Decisions') }}</button>
-                                    <button type="button" class="sms-audit-tab" id="sms-tab-sends" data-onclick="setSmsAuditMode('sends')">{{ _('Sends') }}</button>
+                                    <button type="button" class="sms-audit-tab active" id="sms-tab-sends" data-onclick="setSmsAuditMode('sends')">{{ _('Sends') }}</button>
                                 </div>
                             </div>
                             <div class="sms-audit-filters">
@@ -4158,11 +4173,35 @@
 {% block scripts %}
 <script nonce="{{ csp_nonce }}">window.EVE_I18N = {{ i18n_catalog('settings')|tojson }};</script>
 <script nonce="{{ csp_nonce }}">
+    let settingsReads = new AbortController();
+
+    function settingsRead(url, options = {}) {
+        return fetch(url, {...options, signal: settingsReads.signal, priority: 'low'});
+    }
+
+    function stopSettingsReads() {
+        settingsReads.abort();
+        clearTimeout(smsScanPollTimer);
+        clearTimeout(smsAuditSearchTimer);
+        stopSmsLogAuto();
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
         syncThemeToggleUI();
         updateSmsProviderFields();
         activateSettingsHash();
         window.addEventListener('hashchange', activateSettingsHash);
+        window.addEventListener('pagehide', stopSettingsReads);
+        window.addEventListener('pageshow', event => {
+            if (event.persisted && settingsReads.signal.aborted) activateSettingsHash();
+        });
+        document.addEventListener('click', event => {
+            if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            const link = event.target.closest('a[href]');
+            if (!link || link.hasAttribute('download') || (link.target && link.target !== '_self')) return;
+            const target = new URL(link.href, window.location.href);
+            if (target.origin === window.location.origin && target.pathname !== window.location.pathname) stopSettingsReads();
+        });
     });
 
     function activateSettingsHash() {
@@ -4231,6 +4270,8 @@
         const tabButton = trigger || Array.from(document.querySelectorAll('[data-settings-tab]'))
             .find(button => button.dataset.settingsTab === tabName);
         if (!pane || !tabButton) return;
+        stopSettingsReads();
+        settingsReads = new AbortController();
         document.querySelectorAll('.settings-tab').forEach(t => t.classList.remove('active'));
         document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
 
@@ -4265,10 +4306,16 @@
             loadTemplates();
             loadAccountMessageTemplates();
         } else if (tabName === 'sms') {
-            smsQuickProbe();
+            loadSmsLogs();
+            pollSmsScanStatus();
+            startSmsLogAuto();
         } else if (tabName === 'health_logs') {
             loadHealthLogs();
             loadTlsReport();
+        } else if (tabName === 'traffic_check' && !_tcData) {
+            loadTrafficCheck();
+        } else if (tabName === 'supported_apps') {
+            loadSubApps();
         }
     }
 
@@ -6351,11 +6398,15 @@
         if (nextBtn) nextBtn.disabled = smsLogPage >= pages - 1;
     }
 
+    let smsScanWasRunning = false;
     function pollSmsScanStatus() {
         if (smsScanPollTimer) clearTimeout(smsScanPollTimer);
-        fetch('/api/sms/scan/status?_=' + Date.now(), { cache: 'no-store' })
+        const signal = settingsReads.signal;
+        if (signal.aborted || !document.getElementById('tab-sms')?.classList.contains('active')) return;
+        settingsRead('/api/sms/scan/status?_=' + Date.now(), { cache: 'no-store' })
             .then(r => r.json())
             .then(data => {
+                if (signal.aborted) return;
                 const job = (data && data.job) || {};
                 renderSmsScanProgress(job);
                 const promoteBtn = document.getElementById('sms-promote-high-btn');
@@ -6369,8 +6420,9 @@
                     smsScanPollTimer = setTimeout(pollSmsScanStatus, 1200);
                 } else {
                     _setSmsRunBtn(false);
-                    loadSmsLogs();
+                    if (smsScanWasRunning) loadSmsLogs();
                 }
+                smsScanWasRunning = job.state === 'running';
                 const segmentEl = document.getElementById('sms-segments-today');
                 if (segmentEl && data) {
                     const completed = Number(data.segments_completed_today ?? data.segments_used_today ?? 0);
@@ -6416,6 +6468,7 @@
             try { data = JSON.parse(raw); } catch (_) { data = null; }
             if (data && data.success) {
                 showToast(_t('Scan started'));
+                smsScanWasRunning = true;
                 pollSmsScanStatus();
             } else {
                 _setSmsRunBtn(false);
@@ -6638,14 +6691,17 @@
         if (!healthStrip || !kpis) return;
         const selectedRun = runPicker.value;
         const range = smsAuditRange();
+        const signal = settingsReads.signal;
         try {
             const [healthResult, runsResult, reportResult, detailResult] = await Promise.allSettled([
-                fetch('/api/sms/transport-health', {cache: 'no-store'}).then(r => r.json()),
-                fetch('/api/sms/scan/runs?limit=50', {cache: 'no-store'}).then(r => r.json()),
-                fetch('/api/sms/reports?' + new URLSearchParams({group_by: 'state', start: range.from || '', end: range.to || ''}), {cache: 'no-store'}).then(r => r.json()),
-                selectedRun ? fetch(`/api/sms/scan/runs/${encodeURIComponent(selectedRun)}?limit=1`, {cache: 'no-store'}).then(r => r.json()) : Promise.resolve(null)
+                settingsRead('/api/sms/transport-health', {cache: 'no-store'}).then(r => r.json()),
+                settingsRead('/api/sms/scan/runs?limit=50', {cache: 'no-store'}).then(r => r.json()),
+                settingsRead('/api/sms/reports?' + new URLSearchParams({group_by: 'state', start: range.from || '', end: range.to || ''}), {cache: 'no-store'}).then(r => r.json()),
+                selectedRun ? settingsRead(`/api/sms/scan/runs/${encodeURIComponent(selectedRun)}?limit=1`, {cache: 'no-store'}).then(r => r.json()) : Promise.resolve(null)
             ]);
+            if (signal.aborted) return;
             const healthBody = healthResult.status === 'fulfilled' ? healthResult.value : null;
+            renderSmsQuickProbe(healthBody);
             const probeState = (healthBody && healthBody.probe_state) || null;
             const health = healthBody && healthBody.success ? healthBody.health : null;
             const runs = runsResult.status === 'fulfilled' && runsResult.value.success ? runsResult.value.runs : [];
@@ -6892,7 +6948,7 @@
             if (search) params.set('q', search);
             if (state) params.set('state', state);
             if (server) params.set('server_id', server);
-            const response = await fetch(`/api/sms/notification-debt?${params}`, {cache: 'no-store'});
+            const response = await settingsRead(`/api/sms/notification-debt?${params}`, {cache: 'no-store'});
             const data = await response.json();
             if (!response.ok || !data.success) throw new Error(data.error || 'unavailable');
             kpis.replaceChildren();
@@ -7015,6 +7071,7 @@
         const body = document.getElementById('sms-logs-body');
         if (!body) return;
         const background = Boolean(options.background);
+        if (settingsReads.signal.aborted || !document.getElementById('tab-sms')?.classList.contains('active')) return;
         if (background && smsLogsInFlight) return;
         const requestId = ++smsAuditRequest;
         loadSmsCapacity();
@@ -7044,7 +7101,7 @@
         }
         smsLogsInFlight = true;
         try {
-            const response = await fetch(`${endpoint}?${params}`, {cache: 'no-store'});
+            const response = await settingsRead(`${endpoint}?${params}`, {cache: 'no-store'});
             const data = await response.json();
             if (!response.ok || !data.success) throw new Error(data.error || 'Request failed');
             if (requestId !== smsAuditRequest) return;
@@ -7081,7 +7138,7 @@
         const el = document.getElementById('sms-gmweb-capacity');
         if (!el) return;
         try {
-            const response = await fetch(`/api/sms/capacity?_=${Date.now()}`, {cache:'no-store'});
+            const response = await settingsRead(`/api/sms/capacity?_=${Date.now()}`, {cache:'no-store'});
             const data = await response.json();
             if (!data.success) throw new Error(data.reason || 'unavailable');
             const ann = data.announcement || {};
@@ -7098,55 +7155,117 @@
     }
 
     async function testSmsConnectionSettings() {
-        const btn = document.getElementById('sms-test-connection');
-        const saved = await saveSmsSettings(true);
-        if (!saved) { showToast(_t('Could not save SMS settings before testing'), 'error'); return; }
-        const prev = btn ? btn.textContent : '';
-        if (btn) { btn.disabled = true; btn.textContent = _t('Testing…'); }
-        _clearSmsTestChecks();
+        const dialog = document.getElementById('sms-connection-dialog');
+        const retry = document.getElementById('sms-connection-retry');
+        const summary = document.getElementById('sms-connection-summary');
+        const list = document.getElementById('sms-connection-steps');
+        const labels = {
+            eve: ['ارتباط با پنل EVE', 'EVE panel access'], config: ['تنظیمات ذخیره‌شده', 'Saved configuration'],
+            dns: ['نام دامنه و IP', 'DNS and IP address'], tcp: ['دسترسی سرور و پورت', 'Server and port reachability'],
+            health: ['پاسخ HTTP و TLS (/health)', 'HTTP and TLS (/health)'],
+            auth: ['اعتبار کلید API (/ready)', 'API key authorization (/ready)'], ready: ['آمادگی گوشی و صف', 'Device and queue readiness']
+        };
+        const locale = PANEL_LANG === 'fa' ? 0 : 1;
+        const rows = new Map();
+        if (!dialog.open) dialog.showModal();
+        if (retry.disabled) return;
+        retry.disabled = true;
+        list.replaceChildren();
+        for (const [id, label] of Object.entries(labels)) {
+            const row = document.createElement('li');
+            const title = document.createElement('strong');
+            const badge = document.createElement('span');
+            const detail = document.createElement('p');
+            title.textContent = label[locale];
+            detail.className = 'field-note';
+            row.append(title, badge, detail);
+            list.append(row);
+            rows.set(id, {badge, detail});
+        }
+        function showStep(id, state, message = '') {
+            const row = rows.get(id);
+            if (!row) return;
+            const states = {
+                pending: ['در انتظار', 'Pending', ''], running: ['در حال بررسی', 'Checking…', ''],
+                passed: ['موفق', 'Passed', 'field-note-ok'], failed: ['ناموفق', 'Failed', 'field-note-warn'],
+                warning: ['نیاز به توجه', 'Attention', 'field-note-warn'], skipped: ['اجرا نشد', 'Not run', '']
+            };
+            row.badge.className = 'badge ' + states[state][2];
+            row.badge.textContent = states[state][locale];
+            row.badge.dataset.state = state;
+            row.detail.textContent = message;
+        }
+        for (const id of rows.keys()) showStep(id, 'pending');
+        let active = 'eve';
+        showStep(active, 'running');
+        const summaryPrefix = smsAuditLabel('در حال بررسی — ', 'Checking — ');
+        summary.className = 'field-note';
+        summary.textContent = summaryPrefix + labels.eve[locale];
         try {
-            let res;
-            try {
-                res = await fetch('/api/sms/test-connection', { method: 'POST', headers: { 'Accept': 'application/json' } });
-            } catch (netErr) {
-                showToast(_t('Cannot reach the Eve server (network/connection problem). Check your internet, or that the panel is up.'), 'error');
-                return;
+            const res = await fetch('/api/sms/test-connection', {
+                method: 'POST', headers: {Accept: 'application/x-ndjson'}, cache: 'no-store', signal: AbortSignal.timeout(45000)
+            });
+            if (res.redirected || res.status === 401) {
+                throw new Error(smsAuditLabel('نشست منقضی شده. دوباره وارد EVE شوید.', 'Your session expired. Sign in to EVE again.'));
             }
-            const raw = await res.text();
-            let data = null;
-            try { data = raw ? JSON.parse(raw) : null; } catch (_) { data = null; }
-
-            if (!data) {
-                if (res.redirected || /\/login/.test(res.url) || res.status === 401) {
-                    showToast(_t('Your session expired. Reload the page (Ctrl+F5) and log in again, then retry.'), 'error');
-                } else if (res.status === 404) {
-                    showToast(_t('Endpoint not found (HTTP 404). The server is on an older build — run git pull + restart, then hard-refresh (Ctrl+F5).'), 'error');
-                } else {
-                    const snippet = raw ? raw.replace(/<[^>]+>/g, ' ').trim().slice(0, 160) : '';
-                    showToast(_t('Unexpected server response (HTTP {v1}).{v2}', {v1: res.status, v2: snippet ? ' ' + snippet : ''}), 'error');
+            if (!res.ok || !res.headers.get('Content-Type')?.includes('application/x-ndjson') || !res.body) {
+                const reason = res.status === 403
+                    ? smsAuditLabel('دسترسی به آزمون اتصال رد شد.', 'Permission to test the connection was denied.')
+                    : smsAuditLabel('پاسخ نامعتبر از پنل EVE', 'Unexpected response from the EVE panel');
+                throw new Error(`${reason} (HTTP ${res.status})`);
+            }
+            showStep('eve', 'passed', `HTTP ${res.status}`);
+            active = 'config';
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            let result;
+            while (true) {
+                const {done, value} = await reader.read();
+                if (done) break;
+                buffer += decoder.decode(value, {stream: true});
+                const lines = buffer.split('\n');
+                buffer = lines.pop();
+                for (const line of lines) {
+                    const event = JSON.parse(line);
+                    if (event.stage && rows.has(event.stage)) {
+                        active = event.stage;
+                        showStep(active, 'running');
+                        summary.textContent = summaryPrefix + labels[active][locale];
+                    }
+                    if (event.check) {
+                        const {name, ok, detail} = event.check;
+                        showStep(name, ok === null ? 'warning' : ok ? 'passed' : 'failed', detail);
+                    }
+                    if (event.result) result = event.result;
                 }
-                return;
             }
-
-            if (data.checks && data.checks.length) _renderSmsTestChecks(data.checks);
-
-            if (data.success) {
-                showToast(data.message || 'SMS gateway is reachable', data.ready === false ? 'warning' : 'success');
-            } else {
-                showToast(data.error || data.message || 'Gateway test failed', 'error');
-            }
+            if (!result) throw new Error(smsAuditLabel('گزارش بررسی کامل دریافت نشد.', 'The diagnostics stream ended early.'));
+            summary.classList.add(result.ready && result.queue_accepting !== false ? 'field-note-ok' : 'field-note-warn');
+            summary.textContent = !result.success ? smsAuditLabel('بررسی ناموفق بود. جزئیات مرحله را ببینید.', 'Connection test failed. See the step below.') :
+                result.queue_accepting === false ? smsAuditLabel('درگاه فعلاً پیامک جدید نمی‌پذیرد.', 'The gateway is currently refusing new SMS jobs.') :
+                result.ready ? smsAuditLabel('درگاه و گوشی آماده‌اند.', 'The gateway and device are ready.') :
+                result.queue_accepting ? smsAuditLabel('گوشی در دسترس نیست. درگاه پیامک را در صف می‌پذیرد.', 'Device unavailable. The gateway can still queue SMS.') :
+                smsAuditLabel('درگاه پاسخ داد. گوشی در دسترس نیست.', 'The gateway responded. The device is unavailable.');
+        } catch (error) {
+            const message = error.name === 'TimeoutError' ? smsAuditLabel('مهلت آزمون تمام شد.', 'The connection test timed out.') :
+                error instanceof TypeError || error instanceof SyntaxError ? smsAuditLabel('ارتباط با EVE قطع شد یا پاسخ ناقص بود.', 'The EVE connection was interrupted or returned incomplete data.') : error.message;
+            showStep(active, 'failed', message);
+            summary.classList.add('field-note-warn');
+            summary.textContent = message;
         } finally {
-            if (btn) { btn.disabled = false; btn.textContent = prev || 'Test Connection'; }
+            for (const [id, row] of rows) {
+                if (row.badge.dataset.state === 'pending' || row.badge.dataset.state === 'running') showStep(id, 'skipped');
+            }
+            retry.disabled = false;
         }
     }
 
-    async function smsQuickProbe() {
+    function renderSmsQuickProbe(data) {
         var badge = document.getElementById('sms-quick-probe-badge');
         if (!badge) return;
         badge.classList.add('hidden');
         try {
-            var res = await fetch('/api/sms/transport-health', {cache: 'no-store'});
-            var data = await res.json().catch(function() { return null; });
             if (!data) { badge.classList.add('hidden'); return; }
             if (data.success) {
                 var h = data.health || {};
@@ -7167,55 +7286,6 @@
             }
             badge.classList.remove('hidden');
         } catch (_) { badge.classList.add('hidden'); }
-    }
-
-    var _SMS_CHECK_LABELS = {
-        config: ['پیکربندی', 'Configuration'],
-        dns: ['DNS', 'DNS'],
-        tcp: ['اتصال TCP', 'TCP Connection'],
-        health: ['سلامت (/health)', 'Health (/health)'],
-        ready: ['آمادگی (/ready)', 'Ready (/ready)']
-    };
-    function _clearSmsTestChecks() {
-        var el = document.getElementById('sms-test-checks');
-        if (el) el.remove();
-    }
-    function _renderSmsTestChecks(checks) {
-        _clearSmsTestChecks();
-        var container = document.createElement('div');
-        container.id = 'sms-test-checks';
-        container.style.cssText = 'margin-top:12px;padding:12px 16px;border-radius:8px;background:var(--bg-elevated,#1a1d23);border:1px solid var(--border-color,#2a2d35);';
-        var title = document.createElement('div');
-        title.style.cssText = 'font-size:0.8rem;font-weight:600;margin-bottom:8px;color:var(--text-secondary);';
-        title.textContent = PANEL_LANG === 'fa' ? 'نتیجه بررسی اتصال' : 'Connection Diagnostics';
-        container.appendChild(title);
-        checks.forEach(function(c) {
-            var row = document.createElement('div');
-            row.style.cssText = 'display:flex;align-items:flex-start;gap:8px;padding:4px 0;font-size:0.82rem;';
-            var icon = document.createElement('span');
-            icon.style.cssText = 'flex-shrink:0;width:18px;text-align:center;';
-            var dot = document.createElement('span');
-            dot.style.cssText = 'display:inline-block;width:8px;height:8px;border-radius:50%;';
-            dot.style.background = c.ok ? 'var(--status-active,#22c55e)' : 'var(--status-error,#ef4444)';
-            icon.appendChild(dot);
-            var label = _SMS_CHECK_LABELS[c.name] || [c.name, c.name];
-            var text = document.createElement('div');
-            var nameSpan = document.createElement('span');
-            nameSpan.style.fontWeight = '500';
-            nameSpan.textContent = (PANEL_LANG === 'fa' ? label[0] : label[1]);
-            text.appendChild(nameSpan);
-            if (c.detail) {
-                var detail = document.createElement('div');
-                detail.style.cssText = 'color:var(--text-secondary);font-size:0.78rem;margin-top:2px;';
-                detail.textContent = c.detail;
-                text.appendChild(detail);
-            }
-            row.appendChild(icon);
-            row.appendChild(text);
-            container.appendChild(row);
-        });
-        var anchor = document.getElementById('sms-test-connection');
-        if (anchor && anchor.parentNode) anchor.parentNode.insertAdjacentElement('afterend', container);
     }
 
     async function sendTestSms() {
@@ -7689,7 +7759,7 @@
         const container = document.getElementById('overview-content');
         container.innerHTML = '<div style="color:var(--text-secondary);padding:24px 0;text-align:center;">' + _t('Loading…') + '</div>';
         try {
-            const res = await fetch('/api/settings/overview');
+            const res = await settingsRead('/api/settings/overview');
             const d = await res.json();
             if (!d.success) { container.innerHTML = `<p style="color: var(--danger)">${d.error || 'Failed to load'}</p>`; return; }
 
@@ -8790,7 +8860,7 @@
             const wanted = Number(minutes);
             const url = '/api/system/memory'
                 + (wanted > 0 ? '?trend_minutes=' + encodeURIComponent(wanted) : '');
-            const res = await fetch(url, {headers: {'Accept': 'application/json'}});
+            const res = await settingsRead(url, {headers: {'Accept': 'application/json'}});
             let payload = null;
             try { payload = await res.json(); } catch (error) { payload = null; }
             if (!res.ok || !payload || payload.success !== true) {
@@ -11243,22 +11313,6 @@
         if (el) { el.classList.toggle('open'); chev && chev.classList.toggle('open'); }
     }
 
-    // Auto-load when tab is activated
-    const _origSwitchTab = window.switchTab;
-    window.switchTab = function(name) {
-        _origSwitchTab(name);
-        if (name === 'traffic_check' && !_tcData) loadTrafficCheck();
-        if (name === 'supported_apps') loadSubApps();
-        if (name === 'sms') {
-            // Show recent sends and resume progress if a scan is in flight.
-            if (typeof loadSmsLogs === 'function') loadSmsLogs();
-            if (typeof pollSmsScanStatus === 'function') pollSmsScanStatus();
-            startSmsLogAuto();
-        } else {
-            stopSmsLogAuto();
-        }
-    };
-
     // Keep the log live while the SMS tab is open: refresh every 5s, newest page
     // only (don't yank the user off a page they paged back to), paused when the
     // tab/window is hidden. No-store fetch already prevents stale browser cache.
@@ -11275,7 +11329,6 @@
             smsAuditSearchTimer = setTimeout(() => { smsLogPage = 0; loadSmsLogs(); }, control.tagName === 'INPUT' ? 300 : 0);
         });
     }
-    setSmsAuditMode('sends');
     const smsRecoveryWindow = document.getElementById('sms-recovery-window');
     function syncSmsRecoveryWindow() {
         const custom = smsRecoveryWindow.value === 'custom';

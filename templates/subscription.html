@@ -20,7 +20,8 @@
          extend base.html), so the shared component is loaded here as well. -->
     <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='name-flags.js') }}"
             data-flag-base="{{ url_for('static', filename='flags/4x3/') }}"></script>
-    <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='sub-inbound-status.js', v=eve_build_sha) }}" defer></script>
+    <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='sub-inbound-status.js') }}" defer></script>
+    <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='sub-details.js') }}" defer></script>
     <style nonce="{{ csp_nonce }}">
         body { background-color: #0B1121; color: #e2e8f0; }
         .glass-effect {
@@ -359,7 +360,7 @@
     </style>
     {% if active_online_chat_script %}
     {{ active_online_chat_script | safe }}
-    <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='sub-chat-position.js', v=eve_build_sha) }}" defer></script>
+    <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='sub-chat-position.js') }}" defer></script>
     {% endif %}
 </head>
 <body class="subscription-page min-h-screen flex justify-center items-start pt-10 pb-10 px-4 bg-bg font-sans" data-sub-template="{{ _sub_template }}">
@@ -595,17 +596,16 @@
             <div class="flex justify-between items-end mb-2">
                 <div>
                     <span class="text-xs text-muted font-bold uppercase tracking-wider">{{ 'مصرف‌شده' if is_fa else 'USED' }}</span>
-                    <div class="text-3xl font-bold text-white mt-1">{{ client.total_used }}</div>
+                    <div id="sub-live-used" class="text-3xl font-bold text-white mt-1">{{ client.total_used }}</div>
                 </div>
                 <div class="text-right">
                     <span class="text-xs text-muted font-bold uppercase tracking-wider">{{ 'سقف' if is_fa else 'LIMIT' }}</span>
-                    <div class="text-2xl font-bold text-muted mt-1">{{ client.total_limit }}</div>
+                    <div id="sub-live-quota" class="text-2xl font-bold text-muted mt-1">{{ client.total_limit }}</div>
                 </div>
             </div>
 
-            <div class="h-3 w-full bg-bg rounded-full overflow-hidden mb-6 border border-white/5">
-                <div class="h-full bg-gradient-to-r from-primary to-accent rounded-full progress-bar-glow relative transition-all duration-1000 ease-out" style="width: {{ [client.percentage_used, 100]|min }}%"></div>
-            </div>
+            <progress id="sub-live-progress" class="sub-live-progress" max="100" value="{{ [client.percentage_used, 100]|min }}"
+                      aria-label="{{ 'درصد مصرف' if is_fa else 'Data used percentage' }}"></progress>
 
             <div class="grid grid-cols-2 gap-4 pt-4 border-t border-white/5">
                 <div class="bg-bg/50 p-3 rounded-xl border border-white/5">
@@ -630,10 +630,24 @@
                     <div class="text-xs text-muted mb-1">{{ 'حجم باقی‌مانده' if is_fa else 'Remaining' }}</div>
                     <div class="text-sm font-medium text-success flex items-center gap-1.5">
                         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"></path></svg>
-                        {{ client.remaining if client.remaining else ('نامحدود' if is_fa else 'N/A') }}
+                        <span id="sub-live-remaining">{{ client.remaining if client.remaining else ('نامحدود' if is_fa else 'Unlimited') }}</span>
                     </div>
                 </div>
             </div>
+
+            {% if client.details_ticket %}
+            <div class="sub-details-meta" id="sub-details" data-url="{{ url_for('subscription_pages.subscription_live_details') }}"
+                 data-ticket="{{ client.details_ticket }}" data-lang="{{ 'fa' if is_fa else 'en' }}">
+                <div class="sub-details-line">
+                    <span id="sub-live-freshness" class="field-note" aria-live="polite">{{ 'آخرین دادهٔ Eve' if is_fa else 'Last known Eve data' }}</span>
+                    <button id="sub-live-refresh" type="button" class="btn btn-outline">{{ 'به‌روزرسانی مصرف' if is_fa else 'Refresh usage' }}</button>
+                </div>
+                <div class="sub-details-line hidden" id="sub-device-slots">
+                    <strong>{{ 'ظرفیت دستگاه‌ها' if is_fa else 'Device slots' }}</strong>
+                    <span id="sub-device-count"></span>
+                </div>
+            </div>
+            {% endif %}
 
             {% if support.telegram or support.whatsapp %}
             <div class="relative py-4 mt-2">
@@ -712,6 +726,19 @@
                 <input type="hidden" id="subLink" value="{{ client.subscription_url }}">
             </div>
 
+            <div class="sub-format-links hidden" id="sub-format-links">
+                {% for kind, label in [('json', 'Xray JSON'), ('clash', 'Clash / Mihomo')] %}
+                <div class="sub-details-line hidden" data-sub-format="{{ kind }}">
+                    <strong>{{ label }}</strong>
+                    <div class="sub-details-actions">
+                        <button type="button" class="btn btn-outline" data-format-copy>{{ 'کپی لینک' if is_fa else 'Copy link' }}</button>
+                        <button type="button" class="btn btn-outline" data-format-qr aria-label="{{ label }} QR">QR</button>
+                        <input type="hidden" id="sub-format-{{ kind }}">
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+
             <div id="sec-guide" class="mb-1 text-white font-semibold flex items-center gap-2" style="scroll-margin-top: 14px;">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="m10 8 6 4-6 4V8Z"></path></svg>
                 {{ 'آموزش اتصال در دستگاه‌های مختلف' if is_fa else 'Connection Tutorial' }}
@@ -749,6 +776,14 @@
                 </div>
                 <span id="history-loading" class="text-xs text-muted animate-pulse">{{ 'در حال بارگزاری...' if is_fa else 'Loading...' }}</span>
             </div>
+
+            {% if client.details_ticket %}
+            <details id="sub-cycle-history" class="sub-details-cycles">
+                <summary>{{ 'مصرف به تفکیک دوره' if is_fa else 'Usage by billing cycle' }}</summary>
+                <p id="sub-cycle-state" class="field-note" aria-live="polite"></p>
+                <ul id="sub-cycle-list" class="sub-cycle-list"></ul>
+            </details>
+            {% endif %}
 
             <!-- Period filter tabs -->
             <div class="flex gap-2 mb-4 flex-wrap">
@@ -873,6 +908,9 @@
         </nav>
         {% endif %}
         <div class="sub-blocks space-y-6">
+            {% if stale_page %}
+            <p class="field-note field-note-warn" role="status">{{ 'پنل در دسترس نیست. آخرین اطلاعات ثبت‌شده نمایش داده شده است.' if is_fa else 'Panel unavailable. Showing the last known subscription details.' }}</p>
+            {% endif %}
             {% set _inbound_status_section %}
             <section class="sub-inbound-status" id="sub-inbound-status"
                      data-status-url="{{ url_for('subscription_pages.subscription_inbound_status', server_id=server_id, sub_id=sub_id) }}"
@@ -1059,7 +1097,7 @@
             // server-rendered text, which says exactly that.
             if (!SUB_EXPIRY_MS || SUB_EXPIRY_MS <= 0 || !SUB_SERVER_NOW_MS) return;
             const target = document.getElementById('sub-expiry-text');
-            if (!target) return;
+            if (!target || target.dataset.liveExpiry === 'true') return;
             const serverNow = Date.now() + (SUB_SERVER_NOW_MS - SUB_LOAD_WALL_MS);
             const remaining = SUB_EXPIRY_MS - serverNow;
             // Once it has run out while the page is open, the static copy ("expired")

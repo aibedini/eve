@@ -17,7 +17,7 @@ from werkzeug.exceptions import HTTPException
 
 from panel.extensions import db
 from panel.models import Admin, Server
-from panel.models.finance import ClientMutationJob as Job
+from panel.models.finance import ClientMutationJob as Job, ClientOperation
 from panel.adapters import xui
 from panel.core.advisory_lock import resource_lock
 from panel.services import xui_compat
@@ -103,6 +103,18 @@ def job_status(admin_id, job_id):
     }
 
 
+def cancel_queued_job(admin_id, job_id):
+    admin = db.session.get(Admin, admin_id)
+    jobs = Job.query.filter_by(admin_id=admin_id, admin_created_at=admin.created_at, public_id=job_id)
+    cancelled = jobs.filter(Job.state == 'queued', Job.action.in_(('add', 'renew'))).update({
+        Job.state: 'cancelled',
+        Job.request_data: None,
+        Job.ready_at: _now(),
+    }, synchronize_session=False)
+    db.session.commit()
+    return bool(cancelled) or jobs.first_or_404().state == 'cancelled'
+
+
 def pending_jobs(admin_id):
     admin = db.session.get(Admin, admin_id)
     jobs = (Job.query.with_entities(Job.public_id, Job.email, Job.state, Job.server_id, Job.action)
@@ -116,10 +128,27 @@ def pending_jobs(admin_id):
 def recent_finished_account_jobs(admin):
     rows = (Job.query.with_entities(Job.public_id, Job.email, Job.state, Job.action, Job.ready_at)
             .filter(Job.admin_id == admin.id, Job.admin_created_at == admin.created_at,
-                    Job.state.in_(('done', 'uncertain')))
+                    Job.state.in_(('done', 'uncertain', 'cancelled')))
             .order_by(Job.id.desc()).limit(50).all())
-    return [{'job_id': row.public_id, 'email': row.email, 'state': row.state,
-             'action': row.action, 'finished_at': row.ready_at.isoformat() + 'Z'} for row in rows]
+    finished = {row.public_id: {
+        'job_id': row.public_id, 'email': row.email, 'action': row.action, 'state': row.state,
+        'finished_at': row.ready_at.isoformat() + 'Z',
+    } for row in rows}
+    purchases = (ClientOperation.query.filter(
+        ClientOperation.admin_id == admin.id, ClientOperation.action == 'add_client',
+        ClientOperation.created_at >= admin.created_at,
+        ClientOperation.state.in_(('completed', 'revoking', 'revoked')),
+        ~ClientOperation.idempotency_key.startswith('telegram-purchase:'),
+    ).order_by(ClientOperation.id.desc()).limit(50).all())
+    for operation in purchases:
+        key = operation.idempotency_key
+        finished[key] = {
+            'job_id': key, 'email': operation.client_email, 'action': 'add',
+            'state': 'done' if operation.state == 'completed' else operation.state,
+            'revocable': operation.state != 'revoked',
+            'finished_at': (operation.completed_at or operation.created_at).isoformat() + 'Z',
+        }
+    return sorted(finished.values(), key=lambda job: job['finished_at'], reverse=True)[:50]
 
 
 def _claim_job(blocked_servers, active_servers):
@@ -287,7 +316,7 @@ def _drain_jobs(app):
                         db.session.commit()
                         recover = False
                     if _now() >= next_cleanup:
-                        Job.query.filter(Job.state.in_(('done', 'uncertain')),
+                        Job.query.filter(Job.state.in_(('done', 'uncertain', 'cancelled')),
                                          Job.ready_at < _now() - timedelta(days=1)).delete(synchronize_session=False)
                         db.session.commit()
                         next_cleanup = _now() + timedelta(hours=1)
