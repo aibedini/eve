@@ -1,48 +1,21 @@
 ﻿# Changelog - Eve
 
-## [2.25.8] - 2026-12-26
-
-### Fixed
-
-- A second change to an account shortly after a traffic reset no longer drops the protection against the old usage returning.
-
-## [2.25.7] - 2026-12-26
-
-### Fixed
-
-- Watching queued account operations no longer exhausts the general rate limit: the job status read now uses the same budget as the renewal progress window.
-
-## [2.25.6] - 2026-12-26
-
-### Fixed
-
-- Old usage no longer returns to the dashboard after a traffic reset when the panel's inbound list still reports the pre-reset numbers, both after a renewal with reset and after a manual reset.
-
-## [2.25.5] - 2026-12-26
+## [2.26.2] - 2026-12-26
 
 ### Fixed
 
 - When activation completes after the renewal request has ended, the dashboard cache now receives the limit, expiry, state and usage from that panel read, so the card no longer waits for the next full read.
-
-## [2.25.4] - 2026-12-26
-
-### Changed
-
-- The dashboard now learns the result of a queued account operation within about a second while the operation is less than a minute old and at most five are being watched.
-
-## [2.25.3] - 2026-12-26
-
-### Changed
-
-- A queued account operation starts at once when the panel runs web and background in separate processes: the request now wakes the queue dispatcher over Redis. Polling remains as the fallback.
-
-## [2.25.2] - 2026-12-26
+- Old usage no longer returns to the dashboard after a traffic reset when the panel's inbound list still reports the pre-reset numbers, both after a renewal with reset and after a manual reset.
+- Watching queued account operations no longer exhausts the general rate limit: the job status read now uses the same budget as the renewal progress window.
+- A second change to an account shortly after a traffic reset no longer drops the protection against the old usage returning.
 
 ### Changed
 
 - Renewal timing now records how long the job waited in the queue (`queue_wait_ms`) and how long the cache update took (`cache_patch_ms`). The slow-renewal log counts the wait and no longer contains the account email.
+- A queued account operation starts at once when the panel runs web and background in separate processes: the request now wakes the queue dispatcher over Redis. Polling remains as the fallback.
+- The dashboard now learns the result of a queued account operation within about a second while the operation is less than a minute old and at most five are being watched.
 
-## [2.25.1] - 2026-12-26
+## [2.26.1] - 2026-12-26
 
 ### Added
 
@@ -57,6 +30,19 @@
 ### Security
 
 - Updated Pillow to 13.0.0, Brotli to 1.2.1 and certifi to 2026.11.20. Pillow 13 requires Python 3.11 or newer.
+
+## [2.26.0] - 2026-12-26
+
+### Fixed
+
+- The Users page no longer refreshes every X-UI panel and downloads the full client inventory each time it opens. It loads only server and inbound names, and Add and Edit open at once.
+- Saving a user without touching the server selector keeps their stored access exactly. Before, saving while the list was loading, or while a server had no cached inbounds, could change it.
+- A server rule with no inbounds is shown as nothing selected, which is what the server enforces, instead of all inbounds.
+- Server and inbound names are escaped in the user form, and Save cannot be sent twice.
+
+### Changed
+
+- The Users page and the announcement form share one server selector (`static/server-access-selector.js`) and one endpoint, `GET /api/servers/inbounds`, which replaces `/api/announcements/targets`.
 
 ## [2.25.0] - 2026-12-26
 

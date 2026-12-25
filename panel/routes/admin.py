@@ -572,6 +572,38 @@ def get_servers():
     return resp
 
 
+@bp.route('/api/servers/inbounds', methods=['GET'])
+@login_required
+def get_server_inbounds():
+    """Server and inbound names for the access/target selector, without any client data."""
+    from app import (  # deferred: app-level helper, avoids circular import
+        GLOBAL_SERVER_DATA, get_accessible_servers, get_reseller_access_maps,
+        is_inbound_accessible, load_snapshot_from_redis,
+    )
+    try:
+        load_snapshot_from_redis()
+    except Exception:
+        pass
+
+    user = db.session.get(Admin, session['admin_id'])
+    servers = get_accessible_servers(user) if user.role == 'reseller' else Server.query.all()
+    allowed_map, assignments = get_reseller_access_maps(user)
+    inbounds = {server.id: [] for server in servers}
+    for row in GLOBAL_SERVER_DATA.get('inbounds') or []:
+        server_id = row.get('server_id')
+        if server_id in inbounds and is_inbound_accessible(
+                server_id, row.get('id'), allowed_map, assignments):
+            inbounds[server_id].append(
+                {key: row.get(key) for key in ('id', 'remark', 'protocol', 'port')})
+
+    resp = jsonify({'success': True, 'servers': [{
+        'id': server.id, 'name': server.name, 'host': server.host,
+        'enabled': server.enabled, 'inbounds': inbounds[server.id],
+    } for server in servers]})
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
 def _server_subscription_inbounds(server):
     """Return minimal inbound metadata from the snapshot, with a live fallback."""
     from app import GLOBAL_SERVER_DATA, fetch_inbounds, get_xui_session

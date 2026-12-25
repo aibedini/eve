@@ -601,7 +601,7 @@
                         <div class="select-all-container">
                             <!-- Global Checkbox on LEFT -->
                             <label class="checkbox-label">
-                                <input type="checkbox" id="server-all" data-onchange="toggleAllServers(this)">
+                                <input type="checkbox" id="server-all">
                                 <span class="checkmark"></span>
                             </label>
                             <div class="server-list-meta">
@@ -653,7 +653,7 @@
 
             <div class="form-actions">
                 <button class="btn btn-secondary" data-onclick="closeAdminModal()">{{ _('Cancel') }}</button>
-                <button class="btn btn-primary" data-onclick="saveAdmin()">{{ _('Save') }}</button>
+                <button class="btn btn-primary" data-onclick="saveAdmin(this)">{{ _('Save') }}</button>
             </div>
         </div>
     </div>
@@ -711,9 +711,10 @@
 
 {% block scripts %}
 <script nonce="{{ csp_nonce }}">window.EVE_I18N = {{ i18n_catalog('admins')|tojson }};</script>
+<script src="{{ url_for('static', filename='server-access-selector.js') }}"></script>
 <script nonce="{{ csp_nonce }}">
     let admins = [];
-    let allServers = [];
+    let openedAccess = '';  // #admin-allowed-servers as the form opened
 
     function formatSignedNumberInput(input) {
         let val = input.value;
@@ -768,60 +769,24 @@
         return allValid;
     }
 
-    let serverInbounds = {};
-    let serversLoaded = false;
-    let inboundsLoaded = false;
-    let activeRefreshJobId = null;
-    let refreshJobPollTimer = null;
-    
-    document.addEventListener('DOMContentLoaded', () => {
-        loadAdmins();
-        loadServers();
-        loadInbounds();
+    function assignInboundButton(server, inbound) {
+        return `
+            <button type="button" class="btn-assign-inbound" title="${_t('Assign all existing clients in this inbound to this reseller')}"
+                data-remark="${eveAttr(inbound.remark || _t('Inbound'))}" data-onclick="bulkAssignInbound(${Number(server.id)}, ${Number(inbound.id)}, this.dataset.remark)">
+                <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg>
+                ${_t('Assign Users')}
+            </button>`;
+    }
+
+    const accessSelector = createServerAccessSelector({
+        inputId: 'admin-allowed-servers', listId: 'server-list', selectAllId: 'server-all',
+        counterId: 'global-counter', inboundExtra: assignInboundButton,
     });
 
-    function stopRefreshJobPolling() {
-        activeRefreshJobId = null;
-        if (refreshJobPollTimer) {
-            clearTimeout(refreshJobPollTimer);
-            refreshJobPollTimer = null;
-        }
-    }
-
-    function startRefreshJobPolling(jobId) {
-        if (!jobId) return;
-        if (activeRefreshJobId === jobId) return;
-        activeRefreshJobId = jobId;
-
-        if (refreshJobPollTimer) {
-            clearTimeout(refreshJobPollTimer);
-            refreshJobPollTimer = null;
-        }
-
-        const pollOnce = async () => {
-            if (!activeRefreshJobId) return;
-            try {
-                const resp = await fetch(`/api/refresh/job/${encodeURIComponent(activeRefreshJobId)}`);
-                const payload = await resp.json();
-                if (payload && payload.success && payload.job) {
-                    if (payload.job.state === 'done') {
-                        stopRefreshJobPolling();
-                        await loadInbounds(true);
-                        return;
-                    }
-                    if (payload.job.state === 'error') {
-                        stopRefreshJobPolling();
-                        return;
-                    }
-                }
-            } catch (e) {
-                // keep polling
-            }
-            refreshJobPollTimer = setTimeout(pollOnce, 900);
-        };
-
-        pollOnce();
-    }
+    document.addEventListener('DOMContentLoaded', () => {
+        loadAdmins();
+        accessSelector.load();
+    });
     
     function toggleResellerFields() {
         const role = document.getElementById('admin-role').value;
@@ -831,328 +796,6 @@
         } else {
             fields.style.display = 'none';
         }
-    }
-
-    async function loadServers() {
-        try {
-            const response = await fetch('/api/servers');
-            allServers = await response.json();
-            serversLoaded = true;
-            renderServerList();
-        } catch (error) {
-            console.error('Error loading servers:', error);
-        }
-    }
-
-    async function loadInbounds(cacheOnly = false) {
-        try {
-            const url = cacheOnly ? '/api/refresh?mode=cache&enqueue=0' : '/api/refresh?mode=full';
-            const response = await fetch(url);
-            const data = await response.json();
-            if (data && data.inbounds) {
-                serverInbounds = data.inbounds.reduce((acc, inbound) => {
-                    const sid = inbound.server_id;
-                    if (!acc[sid]) acc[sid] = [];
-                    acc[sid].push(inbound);
-                    return acc;
-                }, {});
-                inboundsLoaded = true;
-                renderServerList();
-
-                const jobId = data.refresh_job && data.refresh_job.id;
-                if (!cacheOnly && jobId) {
-                    startRefreshJobPolling(jobId);
-                }
-            }
-        } catch (error) {
-            console.error('Error loading inbounds:', error);
-        }
-    }
-
-    function renderServerList() {
-        const list = document.getElementById('server-list');
-        if (!serversLoaded) {
-            list.innerHTML = '<div class="inbound-empty">' + _t('Loading servers...') + '</div>';
-            return;
-        }
-
-        list.innerHTML = allServers.map(s => {
-            const statusClass = s.enabled ? '' : 'disabled';
-            const inbounds = serverInbounds[s.id] || [];
-
-            const inboundItems = inbounds.length > 0 ? inbounds.map(inb => {
-                return `
-                    <div class="inbound-row-wrap">
-                        <label class="inbound-item checkbox-label">
-                            <input type="checkbox" class="inbound-checkbox" data-server="${s.id}" value="${inb.id}" data-onchange="updateCounts(${s.id})">
-                            <span class="checkmark"></span>
-                            <div class="inbound-details">
-                                <span class="inbound-name">${inb.remark || _t('Inbound')}</span>
-                                <span class="protocol-badge">${inb.protocol}</span>
-                                <span class="port-number">:${inb.port}</span>
-                            </div>
-                        </label>
-                        <button type="button" class="btn-assign-inbound" title="${_t('Assign all existing clients in this inbound to this reseller')}"
-                            data-remark="${eveAttr(inb.remark||_t('Inbound'))}" data-onclick="bulkAssignInbound(${s.id}, ${inb.id}, this.dataset.remark)">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><polyline points="16 11 18 13 22 9"/></svg>
-                            ${_t('Assign Users')}
-                        </button>
-                    </div>
-                `;
-            }).join('') : '<div class="inbound-empty">' + _t('No inbounds found') + '</div>';
-
-            return `
-                <div class="server-accordion ${s.id === allServers[0].id ? 'open' : ''}" id="server-${s.id}" data-server-id="${s.id}">
-                    <div class="server-accordion-header" data-onclick="toggleServerAccordion(event, ${s.id})">
-                        <!-- Server Checkbox on LEFT -->
-                        <label class="checkbox-label" data-onclick="event.stopPropagation()">
-                            <input type="checkbox" class="server-checkbox" value="${s.id}" data-server="${s.id}" data-onchange="toggleServerInbounds(${s.id}, this)">
-                            <span class="checkmark"></span>
-                        </label>
-
-                        <div class="header-content">
-                            <div class="server-info-block">
-                                <span class="server-name">${s.name}</span>
-                                <span class="server-host">${s.host}</span>
-                            </div>
-                            <div style="display: flex; align-items: center;">
-                                <span class="status-dot ${statusClass}" title="${s.enabled ? 'Online' : 'Disabled'}"></span>
-                                <span class="chevron">▾</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="inbound-list" id="inbound-list-${s.id}">
-                        <!-- Inner Select All -->
-                        <div class="inbound-list-header">
-                            <label class="checkbox-label">
-                                <input type="checkbox" class="inbound-select-all" data-server="${s.id}" data-onchange="toggleAllInboundsInServer(${s.id}, this)">
-                                <span class="checkmark"></span>
-                            </label>
-                            <div class="inbound-header-text">
-                                <span>${_t('Select All Inbounds')}</span>
-                                <span class="count-pill inbound-counter" id="inbound-count-${s.id}">0 / 0</span>
-                            </div>
-                        </div>
-                        ${inboundItems}
-                    </div>
-                </div>
-            `;
-        }).join('');
-
-        syncSelectionsToUi();
-        // Initial count update for all servers
-        allServers.forEach(s => updateCounts(s.id));
-    }
-
-    function normalizeAllowedInput(raw) {
-        if (!raw) return [];
-        if (raw === '*') return '*';
-        if (typeof raw === 'string') {
-            const trimmed = raw.trim();
-            if (trimmed === '*') return '*';
-            try {
-                const parsed = JSON.parse(trimmed);
-                return normalizeAllowedInput(parsed);
-            } catch (e) {
-                const ids = trimmed.split(',').map(v => parseInt(v.trim())).filter(v => !isNaN(v));
-                return ids.map(id => ({ server_id: id, inbounds: '*' }));
-            }
-        }
-
-        const entries = Array.isArray(raw) ? raw : [raw];
-        const merged = new Map();
-
-        entries.forEach(item => {
-            let serverId;
-            let inboundRules = '*';
-
-            if (typeof item === 'number' || (typeof item === 'string' && item.trim() !== '*')) {
-                serverId = parseInt(item);
-                inboundRules = '*';
-            } else if (item && typeof item === 'object') {
-                serverId = parseInt(item.server_id || item.server || item.id);
-                const inb = item.inbounds;
-                if (Array.isArray(inb)) {
-                    inboundRules = inb.map(v => parseInt(v)).filter(v => !isNaN(v));
-                } else if (inb === '*' || (typeof inb === 'string' && inb.trim() === '*') || typeof inb === 'undefined') {
-                    inboundRules = '*';
-                } else {
-                    const num = parseInt(inb);
-                    inboundRules = isNaN(num) ? [] : [num];
-                }
-            }
-
-            if (!serverId || isNaN(serverId)) return;
-
-            if (!merged.has(serverId)) {
-                merged.set(serverId, inboundRules === '*' ? '*' : new Set(inboundRules));
-            } else {
-                const existing = merged.get(serverId);
-                if (existing === '*' || inboundRules === '*') {
-                    merged.set(serverId, '*');
-                } else {
-                    inboundRules.forEach(v => merged.get(serverId).add(v));
-                }
-            }
-        });
-
-        return Array.from(merged.entries()).map(([sid, inb]) => ({
-            server_id: sid,
-            inbounds: inb === '*' ? '*' : Array.from(inb)
-        }));
-    }
-
-    function stringifyAllowedForInput(value) {
-        if (value === '*') return '*';
-        try {
-            return JSON.stringify(value || []);
-        } catch (e) {
-            return '[]';
-        }
-    }
-
-    function syncSelectionsToUi() {
-        const raw = document.getElementById('admin-allowed-servers').value.trim();
-        const normalized = normalizeAllowedInput(raw);
-        applyAllowedServers(normalized);
-    }
-
-    function toggleServerAccordion(event, serverId) {
-        // Prevent toggle if clicking directly on checkbox container
-        if (event.target.closest('.checkbox-container')) return;
-        
-        const accordion = document.querySelector(`.server-accordion[data-server-id="${serverId}"]`);
-        if (!accordion) return;
-        accordion.classList.toggle('open');
-    }
-
-    function toggleAllInboundsInServer(serverId, sourceCheckbox) {
-        const container = document.querySelector(`.server-accordion[data-server-id="${serverId}"]`);
-        if (!container) return;
-        const checkboxes = container.querySelectorAll('.inbound-checkbox');
-        
-        checkboxes.forEach(cb => {
-            cb.checked = sourceCheckbox.checked;
-        });
-        updateCounts(serverId);
-    }
-
-    function toggleServerInbounds(serverId, sourceCheckbox) {
-        const container = document.querySelector(`.server-accordion[data-server-id="${serverId}"]`);
-        if (!container) return;
-        const selectAllInbound = container.querySelector('.inbound-select-all');
-        
-        // Sync the "Select All" inside the list
-        if (selectAllInbound) selectAllInbound.checked = sourceCheckbox.checked;
-        
-        // Trigger the select all logic
-        toggleAllInboundsInServer(serverId, sourceCheckbox);
-    }
-
-    function updateCounts(serverId) {
-        const container = document.querySelector(`.server-accordion[data-server-id="${serverId}"]`);
-        if (!container) return;
-
-        const checkboxes = container.querySelectorAll('.inbound-checkbox');
-        const checked = container.querySelectorAll('.inbound-checkbox:checked');
-        
-        // Update Counter Text
-        const counterEl = container.querySelector('.inbound-counter');
-        if(counterEl) {
-            counterEl.innerText = `${checked.length} / ${checkboxes.length}`;
-        }
-
-        // Handle Indeterminate state for "Select All" inside
-        const selectAllInbound = container.querySelector('.inbound-select-all');
-        const serverMainCheckbox = container.querySelector('.server-checkbox');
-
-        if (checked.length === 0) {
-            if(selectAllInbound) {
-                selectAllInbound.checked = false;
-                selectAllInbound.indeterminate = false;
-            }
-            if(serverMainCheckbox) {
-                serverMainCheckbox.checked = false;
-                serverMainCheckbox.indeterminate = false;
-            }
-        } else if (checked.length === checkboxes.length && checkboxes.length > 0) {
-            if(selectAllInbound) {
-                selectAllInbound.checked = true;
-                selectAllInbound.indeterminate = false;
-            }
-            if(serverMainCheckbox) {
-                serverMainCheckbox.checked = true;
-                serverMainCheckbox.indeterminate = false;
-            }
-        } else {
-            if(selectAllInbound) {
-                selectAllInbound.checked = false;
-                selectAllInbound.indeterminate = true;
-            }
-            if(serverMainCheckbox) {
-                serverMainCheckbox.checked = false;
-                serverMainCheckbox.indeterminate = true;
-            }
-        }
-        
-        updateGlobalSelectionState();
-    }
-
-    function toggleAllServers(sourceCheckbox) {
-        const allServerChecks = document.querySelectorAll('.server-checkbox');
-        allServerChecks.forEach(cb => {
-            cb.checked = sourceCheckbox.checked;
-            const serverId = cb.dataset.server;
-            toggleServerInbounds(serverId, cb);
-        });
-    }
-
-    function updateGlobalSelectionState() {
-        const serverCheckboxes = document.querySelectorAll('.server-checkbox');
-        const checkedServers = Array.from(serverCheckboxes).filter(cb => cb.checked);
-        const indeterminateServers = Array.from(serverCheckboxes).filter(cb => cb.indeterminate);
-        
-        const allCheckbox = document.getElementById('server-all');
-        const globalCounter = document.getElementById('global-counter');
-        
-        if (globalCounter) {
-            globalCounter.innerText = `${checkedServers.length} / ${serverCheckboxes.length}`;
-        }
-
-        // Build payload with per-server inbound selections
-        const payload = [];
-        serverCheckboxes.forEach(cb => {
-            const serverId = parseInt(cb.dataset.server);
-            const container = document.querySelector(`.server-accordion[data-server-id="${serverId}"]`);
-            if (!container) return;
-            const inboundCheckboxes = container.querySelectorAll('.inbound-checkbox');
-            const checkedInbounds = container.querySelectorAll('.inbound-checkbox:checked');
-            if (checkedInbounds.length === 0) return;
-
-            if (inboundCheckboxes.length > 0 && checkedInbounds.length === inboundCheckboxes.length) {
-                payload.push({ server_id: serverId, inbounds: '*' });
-            } else {
-                const ids = Array.from(checkedInbounds)
-                    .map(inb => parseInt(inb.value))
-                    .filter(v => !isNaN(v));
-                if (ids.length > 0) {
-                    payload.push({ server_id: serverId, inbounds: Array.from(new Set(ids)) });
-                }
-            }
-        });
-
-        const allFullySelected = payload.length === serverCheckboxes.length && payload.length > 0 && payload.every(p => p.inbounds === '*');
-
-        if (checkedServers.length === serverCheckboxes.length && serverCheckboxes.length > 0 && indeterminateServers.length === 0) {
-            allCheckbox.checked = true;
-            allCheckbox.indeterminate = false;
-        } else {
-            allCheckbox.checked = false;
-            allCheckbox.indeterminate = (checkedServers.length > 0 || indeterminateServers.length > 0);
-        }
-
-        document.getElementById('admin-allowed-servers').value = allFullySelected ? '*' : stringifyAllowedForInput(payload);
     }
 
     async function loadAdmins() {
@@ -1292,8 +935,7 @@
         document.getElementById('admin-cost-day').value = '';
         document.getElementById('admin-cost-gb').value = '';
         document.getElementById('admin-enabled').checked = true;
-        
-        resetServerSelections(true);
+        accessSelector.show();
         
         toggleResellerFields();
         document.getElementById('admin-modal').classList.remove('hidden');
@@ -1322,12 +964,11 @@
         document.getElementById('admin-allow-free').checked = !!admin.allow_free_creation;
         document.getElementById('admin-whatsapp-automation').checked = !!admin.whatsapp_automation_enabled;
         toggleNegativeLimitField();
-        const normalizedAllowed = normalizeAllowedInput(admin.allowed_servers);
-        applyAllowedServers(normalizedAllowed);
-        const allowedHidden = document.getElementById('admin-allowed-servers');
-        if (allowedHidden) {
-            allowedHidden.value = normalizedAllowed === '*' ? '*' : stringifyAllowedForInput(normalizedAllowed);
-        }
+        // A stored value that is no rule list (a bare number or string) grants nothing.
+        const stored = admin.allowed_servers;
+        openedAccess = stored === '*' ? '*' : JSON.stringify(stored && typeof stored === 'object' ? stored : []);
+        document.getElementById('admin-allowed-servers').value = openedAccess;
+        accessSelector.show();
         
         document.getElementById('admin-discount').value = admin.discount_percent || 0;
         document.getElementById('admin-cost-day').value = admin.custom_cost_per_day ? admin.custom_cost_per_day.toLocaleString() : '';
@@ -1423,71 +1064,9 @@
         }
     }
 
-    function resetServerSelections(selectAll = false) {
-        const serverAll = document.getElementById('server-all');
-        if (serverAll) serverAll.checked = selectAll;
-        document.querySelectorAll('.server-checkbox').forEach(cb => cb.checked = selectAll);
-        document.querySelectorAll('.inbound-checkbox').forEach(cb => cb.checked = selectAll);
-        document.querySelectorAll('.inbound-all-checkbox').forEach(cb => cb.checked = selectAll);
-        // Update all counts and selection states
-        if (typeof allServers !== 'undefined') {
-            allServers.forEach(s => updateCounts(s.id));
-        }
-        updateGlobalSelectionState();
-    }
-
-    function applyAllowedServers(rawAllowed) {
-        const allowed = normalizeAllowedInput(rawAllowed);
-        resetServerSelections(false);
-
-        if (allowed === '*') {
-            resetServerSelections(true);
-            return;
-        }
-
-        allowed.forEach(rule => {
-            const serverId = rule.server_id;
-            const inbounds = rule.inbounds;
-            const container = document.querySelector(`.server-accordion[data-server-id="${serverId}"]`);
-            if (!container) return;
-
-            const inboundCheckboxes = container.querySelectorAll('.inbound-checkbox');
-            if (inbounds === '*' || (Array.isArray(inbounds) && inbounds.length === 0)) {
-                inboundCheckboxes.forEach(cb => cb.checked = true);
-            } else {
-                const inboundSet = new Set((inbounds || []).map(v => parseInt(v)).filter(v => !isNaN(v)));
-                inboundCheckboxes.forEach(cb => {
-                    const inbId = parseInt(cb.value);
-                    if (!isNaN(inbId) && inboundSet.has(inbId)) {
-                        cb.checked = true;
-                    }
-                });
-            }
-            updateCounts(serverId);
-        });
-
-        if (typeof allServers !== 'undefined') {
-            allServers.forEach(s => updateCounts(s.id));
-        }
-        updateGlobalSelectionState();
-    }
-    
-    async function saveAdmin() {
+    async function saveAdmin(button) {
         const id = document.getElementById('edit-admin-id').value;
         const role = document.getElementById('admin-role').value;
-        
-        let allowedServersRaw = document.getElementById('admin-allowed-servers').value.trim();
-        let allowedServers = [];
-        if (allowedServersRaw === '*') {
-            allowedServers = '*';
-        } else {
-            try {
-                allowedServers = JSON.parse(allowedServersRaw || '[]');
-            } catch (e) {
-                allowedServers = [];
-            }
-            allowedServers = normalizeAllowedInput(allowedServers);
-        }
 
         const creditRaw = document.getElementById('admin-credit').value.replace(/,/g, '');
         const negLimitRaw = document.getElementById('admin-negative-limit').value.replace(/,/g, '');
@@ -1522,7 +1101,6 @@
             negative_credit_limit: Math.max(0, parseInt(negLimitRaw) || 0),
             allow_free_creation: document.getElementById('admin-allow-free').checked,
             whatsapp_automation_enabled: document.getElementById('admin-whatsapp-automation').checked,
-            allowed_servers: allowedServers,
             enabled: document.getElementById('admin-enabled').checked,
             discount_percent: parseInt(document.getElementById('admin-discount').value) || 0,
             custom_cost_per_day: costDayRaw ? parseInt(costDayRaw) : null,
@@ -1533,7 +1111,14 @@
             showToast(_t('Username is required'), 'error');
             return;
         }
-        
+
+        // An untouched selector is left out, so the stored access stays exactly as it is.
+        const access = document.getElementById('admin-allowed-servers').value;
+        if (!id || access !== openedAccess) {
+            data.allowed_servers = access === '*' ? '*' : JSON.parse(access);
+        }
+
+        button.disabled = true;
         try {
             const url = id ? `/api/admins/${id}` : '/api/admins';
             const method = id ? 'PUT' : 'POST';
@@ -1562,6 +1147,8 @@
             }
         } catch (error) {
             showToast(_t('Error saving:') + ' ' + (error && error.message ? error.message : _t('network error')), 'error');
+        } finally {
+            button.disabled = false;
         }
     }
     

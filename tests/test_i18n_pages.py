@@ -46,8 +46,9 @@ PAGES = {
 #: so they are scanned for the keys they use and never for "hardcoded text" - running
 #: the markup scanner over JS reports every string literal and comment as an offender.
 EXTRA_SOURCE_FILES = {
+    'admins': ['static/server-access-selector.js'],
     'dashboard': ['static/dashboard.js'],
-    'sub_manager': ['static/sub-layout-editor.js'],
+    'sub_manager': ['static/sub-layout-editor.js', 'static/server-access-selector.js'],
 }
 
 _spec = importlib.util.spec_from_file_location('i18n_scan', ROOT / 'scripts' / 'i18n_scan.py')

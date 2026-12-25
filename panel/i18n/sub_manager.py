@@ -160,6 +160,7 @@ FA = {
     'Image': 'تصویر',
     'Image URL': 'نشانی تصویر',
     'Image uploaded successfully': 'تصویر با موفقیت آپلود شد',
+    'Inbound': 'اینباند',
     'Insert': 'درج',
     'Insert Inline Button': 'درج دکمهٔ درون\u200cخطی',
     'Insert button': 'درج دکمه',
