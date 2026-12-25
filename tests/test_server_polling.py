@@ -1373,6 +1373,59 @@ class ClientFenceTests(OfflinePolicyTests):
         refresh_jobs._apply_client_fences(927, [{'id': 1, 'clients': [row]}], now=BASE + 31)
         self.assertEqual(row['up'], 20 * self.GB)
 
+    def _edit_after_reset(self, sid, clock):
+        """A renewal with reset at BASE, then a verified edit 20 s later."""
+        patcher = mock.patch("time.time", lambda: clock[0])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self._renew_with_reset(sid)
+        clock[0] = BASE + 20
+        self._patch_cache(sid, 0, enable=True, verified_state={
+            'email': 'r@example.invalid', 'used_up': 0, 'used_down': 0,
+            'total_bytes': 30 * self.GB, 'expiry_time': 1_700_000_000_000})
+
+    def test_a_second_write_keeps_the_reset_protection(self):
+        clock = [BASE]
+        self._edit_after_reset(928, clock)
+        clock[0] = BASE + 29
+        self.assertEqual(self._read(928, self._row(20 * self.GB))['up'], 0)
+
+    def test_the_carried_pair_ends_with_the_original_fence(self):
+        clock = [BASE]
+        self._edit_after_reset(929, clock)
+        self.assertEqual(self._fence_of(929)['before_expires_at'], BASE + 30)
+        # A third write must not push the end of the hold further out.
+        clock[0] = BASE + 25
+        self._patch_cache(929, 0, verified_state={
+            'email': 'r@example.invalid', 'used_up': 0, 'used_down': 0})
+        self.assertEqual(self._fence_of(929)['before_expires_at'], BASE + 30)
+        clock[0] = BASE + 31
+        self.assertEqual(self._read(929, self._row(20 * self.GB))['up'], 20 * self.GB)
+
+    def test_the_carried_pair_follows_the_guards_spelling_of_an_email(self):
+        refresh_policy.record_client_fence(
+            930, 'R @example.invalid', {'used_up': 0, 'used_down': 0},
+            before_up=20 * self.GB, before_down=0)
+        self._patch_cache(930, 0, verified_state={
+            'email': 'r@example.invalid', 'used_up': 0, 'used_down': 0})
+        self.assertEqual(self._fence_of(930)['before_up'], 20 * self.GB)
+
+    def test_usage_already_past_the_old_pair_is_not_called_stale(self):
+        refresh_policy.record_client_fence(
+            931, 'r@example.invalid', {'used_up': 0, 'used_down': 0},
+            before_up=self.GB, before_down=0)
+        self._patch_cache(931, 0, verified_state={
+            'email': 'r@example.invalid', 'used_up': 2 * self.GB, 'used_down': 0,
+            'total_bytes': 30 * self.GB, 'expiry_time': 1_700_000_000_000})
+        self._read(931, self._row(2 * self.GB))
+        self.assertIsNone(self._fence_of(931))
+
+    def test_a_write_with_no_live_fence_carries_nothing(self):
+        self._patch_cache(932, 0, verified_state={
+            'email': 'r@example.invalid', 'used_up': 0, 'used_down': 0})
+        fence = self._fence_of(932)
+        self.assertFalse({'before_up', 'before_down', 'before_expires_at'} & set(fence))
+
     def test_a_local_fence_expires_on_its_own(self):
         refresh_policy.record_client_fence(905, "a@example.invalid",
                                            {"used_up": 1}, now=BASE, ttl=30)

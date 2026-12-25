@@ -2088,6 +2088,22 @@ def _block_signature(inbounds):
     return (count, up, down, total, enabled, expiry)
 
 
+def _fence_key(email):
+    return str(email or '').replace(' ', '').lower()
+
+
+def _live_reset_pair(server_id, *emails) -> dict:
+    """The pre-reset counters still held by a live fence of this client."""
+    wanted = {_fence_key(email) for email in emails}
+    for key, fence in refresh_policy.client_fences(server_id).items():
+        until = fence.get('before_expires_at') or fence.get('expires_at')
+        if (_fence_key(key) in wanted and fence.get('before_up') is not None
+                and float(until or 0) > time.time()):
+            return {'before_up': fence['before_up'], 'before_down': fence['before_down'],
+                    'before_expires_at': until}
+    return {}
+
+
 def _apply_client_fences(server_id, inbounds, *, now=None):
     """Refuse to let a slower aggregate read revert a verified client mutation.
 
@@ -2118,14 +2134,13 @@ def _apply_client_fences(server_id, inbounds, *, now=None):
     fences = refresh_policy.client_fences(server_id, now=now)
     if not fences:
         return inbounds
-    normalised = {
-        str(key).replace(' ', '').lower(): value for key, value in fences.items()
-    }
+    normalised = {_fence_key(key): value for key, value in fences.items()}
+    moment = time.time() if now is None else float(now)
     thresholds = None
     lang = None
     for inbound in (inbounds or []):
         for client in (inbound.get('clients') or []):
-            lookup = str(client.get('email') or '').replace(' ', '').lower()
+            lookup = _fence_key(client.get('email'))
             fence = normalised.get(lookup)
             if not fence:
                 continue
@@ -2165,7 +2180,10 @@ def _apply_client_fences(server_id, inbounds, *, now=None):
 
             before_up = _as_int(fence.get('before_up'))
             before_down = _as_int(fence.get('before_down'))
+            before_until = fence.get('before_expires_at')
             stale = (before_up is not None and before_down is not None
+                     and (before_until is None or moment < float(before_until))
+                     and before_up + before_down > want_up + want_down
                      and 2 * (cur_up + cur_down - want_up - want_down)
                      >= before_up + before_down - want_up - want_down)
             counters_caught_up = not stale and cur_up >= want_up and cur_down >= want_down
@@ -2473,9 +2491,11 @@ def patch_cached_client(server_id, email, *, client_uuid=None, new_email=None,
                            'total_bytes': total_gb_bytes}
         if fence_state:
             try:
+                fence_email = fence_state.get('email') or new_email or email
+                # This write replaces a live fence; a reset pair on it still applies.
+                before = before or _live_reset_pair(server_id, fence_email, email)
                 refresh_policy.record_client_fence(
-                    server_id, fence_state.get('email') or new_email or email, fence_state,
-                    **before)
+                    server_id, fence_email, fence_state, **before)
             except Exception:
                 pass
     try:

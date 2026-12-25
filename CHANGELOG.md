@@ -1,5 +1,11 @@
 ﻿# Changelog - Eve
 
+## [2.25.8] - 2026-12-26
+
+### Fixed
+
+- A second change to an account shortly after a traffic reset no longer drops the protection against the old usage returning.
+
 ## [2.25.7] - 2026-12-26
 
 ### Fixed
