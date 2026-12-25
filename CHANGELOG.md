@@ -1,5 +1,11 @@
 ﻿# Changelog - Eve
 
+## [2.25.4] - 2026-12-26
+
+### Changed
+
+- The dashboard now learns the result of a queued account operation within about a second while the operation is less than a minute old and at most five are being watched.
+
 ## [2.25.3] - 2026-12-26
 
 ### Changed
