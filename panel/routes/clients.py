@@ -52,6 +52,9 @@ from panel.services.payment_duplicate import (
 
 bp = Blueprint('clients', __name__)
 
+# A visible progress dialog polls every 1.5 s; the general 500/hour budget is too low.
+RENEW_PROGRESS_POLL_LIMIT = '6000 per hour; 40000 per day'
+
 @bp.get('/api/client-jobs')
 @login_required
 @permission_required('clients.write')
@@ -60,6 +63,7 @@ def client_jobs():
 
 
 @bp.get('/api/client-jobs/<job_id>')
+@limiter.limit(RENEW_PROGRESS_POLL_LIMIT)
 @login_required
 @permission_required('clients.write')
 def client_job(job_id):
@@ -123,9 +127,6 @@ def _operation_pricing(actor, payer, server_id, action, *, package=None, volume=
         raise ValueError('Package is unavailable for this operation')
     return pricing_quote(payer, package=package, volume_gb=volume, days=days,
                          server_id=server_id, unlimited=unlimited, free=free)
-
-# A visible progress dialog polls every 1.5 s; the general 500/hour budget is too low.
-RENEW_PROGRESS_POLL_LIMIT = '6000 per hour; 40000 per day'
 
 
 @bp.route('/api/payments/check-sender-card', methods=['GET'])

@@ -21,6 +21,7 @@ import sqlalchemy as sa  # noqa: E402
 from alembic.migration import MigrationContext  # noqa: E402
 from alembic.operations import Operations  # noqa: E402
 from app import app, db  # noqa: E402
+from panel.extensions import limiter  # noqa: E402
 from panel.models import Admin, ClientOperation, RenewalEvent, Server  # noqa: E402
 from panel.services import client_mutation_queue as queue  # noqa: E402
 
@@ -363,6 +364,17 @@ class ClientMutationQueueTests(unittest.TestCase):
                 patch.object(queue, '_wake_listener', None):
             queue._start_wake_listener()
             self.assertIsNone(queue._wake_listener)
+
+    def test_job_status_polling_outlasts_the_default_hourly_limit(self):
+        limiter.reset()
+        self.addCleanup(limiter.reset)
+        self.assertEqual(self.enqueue(1, 'polled').status_code, 202)
+        statuses = {self.clients[0].get('/api/client-jobs/client-operation-1').status_code
+                    for _ in range(501)}
+        self.assertEqual(statuses, {200})
+        limits = limiter.limit_manager.decorated_limits('panel.routes.clients.client_job.client_job')
+        self.assertEqual(sorted(str(item.limit) for item in limits),
+                         ['40000 per 1 day', '6000 per 1 hour'])
 
     def test_job_does_not_run_if_its_panel_address_changes(self):
         self.assertEqual(self.enqueue(9, 'account').status_code, 202)

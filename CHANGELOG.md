@@ -1,5 +1,11 @@
 ﻿# Changelog - Eve
 
+## [2.25.7] - 2026-12-26
+
+### Fixed
+
+- Watching queued account operations no longer exhausts the general rate limit: the job status read now uses the same budget as the renewal progress window.
+
 ## [2.25.6] - 2026-12-26
 
 ### Fixed
