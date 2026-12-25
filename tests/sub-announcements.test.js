@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const template = fs.readFileSync(path.resolve(__dirname, '../templates/sub_manager.html'), 'utf8');
+const read = name => fs.readFileSync(path.resolve(__dirname, '..', name), 'utf8');
+const template = read('templates/sub_manager.html');
 const script = template.slice(template.indexOf('// Announcements Logic'), template.indexOf('// Online Chat Scripts Logic'));
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -50,6 +51,7 @@ function page() {
     };
     sandbox.window = sandbox;
     vm.createContext(sandbox);
+    vm.runInContext(read('static/server-access-selector.js'), sandbox);
     vm.runInContext(script, sandbox);
     byId('announcement-modal').classList.add('hidden');
     byId('tab-announcements').classList.add('active');
@@ -71,42 +73,7 @@ test('edit opens at once, keeps the saved targets and shares one targets request
     assert.equal(p.byId('announcement-modal').classList.contains('hidden'), false);
     assert.equal(p.byId('announcement-targets').value, SAVED);
     assert.match(p.byId('announcement-server-list').innerHTML, /Loading servers/);
-    assert.deepEqual(p.requests.map(r => r.url), ['/api/announcements/targets']);
-});
-
-test('loading targets paints without rewriting the saved value', async () => {
-    const p = page();
-    p.byId('announcement-targets').value = '*';
-    p.run('ann_showTargets()');
-    p.requests[0].reply({ success: true, servers: [{ id: 1, name: 'A', inbounds: [] }] });
-    await flush();
-
-    assert.match(p.byId('announcement-server-list').innerHTML, /data-server-id="1"/);
-    assert.equal(p.byId('announcement-targets').value, '*');
-});
-
-test('a failed targets load offers a retry that asks again', async () => {
-    const p = page();
-    p.run('ann_showTargets()');
-    p.requests[0].fail(new Error('aborted'));
-    await flush();
-
-    assert.match(p.byId('announcement-server-list').innerHTML, /data-onclick="ann_showTargets\(\)"/);
-    p.run('ann_showTargets()');
-    assert.equal(p.requests.length, 2);
-});
-
-test('a toggle changes only its own server rule', () => {
-    const p = page();
-    const after = (raw, id, rule) => p.run(
-        `ann_targetsAfterToggle(${JSON.stringify(raw)}, [1, 2, 3], ${id}, ${JSON.stringify(rule)})`);
-
-    assert.deepEqual(JSON.parse(after(SAVED, 1, [5, 6])),
-        [{ server_id: 1, inbounds: [5, 6] }, { server_id: 2, inbounds: '*' }]);
-    assert.deepEqual(JSON.parse(after(SAVED, 1, null)), [{ server_id: 2, inbounds: '*' }]);
-    assert.deepEqual(JSON.parse(after('*', 3, null)),
-        [{ server_id: 1, inbounds: '*' }, { server_id: 2, inbounds: '*' }]);
-    assert.equal(after('[{"server_id":1,"inbounds":"*"},{"server_id":2,"inbounds":"*"}]', 3, '*'), '*');
+    assert.deepEqual(p.requests.map(r => r.url), ['/api/servers/inbounds']);
 });
 
 test('polls only for an active campaign on a visible tab with the modal closed, one at a time', async () => {

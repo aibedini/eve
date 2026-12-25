@@ -1,6 +1,6 @@
 ﻿# Changelog - Eve
 
-## [2.25.1] - 2026-12-26
+## [2.26.1] - 2026-12-26
 
 ### Added
 
@@ -15,6 +15,19 @@
 ### Security
 
 - Updated Pillow to 13.0.0, Brotli to 1.2.1 and certifi to 2026.11.20. Pillow 13 requires Python 3.11 or newer.
+
+## [2.26.0] - 2026-12-26
+
+### Fixed
+
+- The Users page no longer refreshes every X-UI panel and downloads the full client inventory each time it opens. It loads only server and inbound names, and Add and Edit open at once.
+- Saving a user without touching the server selector keeps their stored access exactly. Before, saving while the list was loading, or while a server had no cached inbounds, could change it.
+- A server rule with no inbounds is shown as nothing selected, which is what the server enforces, instead of all inbounds.
+- Server and inbound names are escaped in the user form, and Save cannot be sent twice.
+
+### Changed
+
+- The Users page and the announcement form share one server selector (`static/server-access-selector.js`) and one endpoint, `GET /api/servers/inbounds`, which replaces `/api/announcements/targets`.
 
 ## [2.25.0] - 2026-12-26
 

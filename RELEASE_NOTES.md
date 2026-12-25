@@ -1,3 +1,17 @@
+# Eve - Xui Manager v2.26.0
+
+## [2.26.0] - 2026-12-26
+
+The Users page opens without refreshing every X-UI panel or downloading the full client inventory. It now loads only server and inbound names, and Add and Edit open at once.
+
+Saving a user without touching the server selector keeps their stored access exactly. Before this release, saving while the list was still loading, or while a server had no cached inbounds, could change a reseller's access. A server rule with no inbounds is now shown as nothing selected, which is what the server enforces.
+
+The Users page and the announcement form now share one server selector and one endpoint, `GET /api/servers/inbounds`, which replaces `/api/announcements/targets`. Reload any page that was open during the update.
+
+No schema migration or new dependency is required. Updating restarts the panel and may briefly interrupt access.
+
+Validation: the affected test modules, the design audit and a browser check of both pages passed. The full test suite was not run. `test_mfa_auth` and one test in `test_regression_matrix` fail in the same way without this change.
+
 # Eve - Xui Manager v2.25.0
 
 ## [2.25.0] - 2026-12-26
