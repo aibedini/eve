@@ -434,8 +434,11 @@ class RenewConsistencyTests(unittest.TestCase):
     def test_subscription_warm_up_does_not_hold_the_snapshot_lock(self):
         """Every cache writer in the process waits on this lock; warm-up reads panels."""
         free, events = [], []
+        own = threading.get_ident()
 
         def warm(server):
+            if threading.get_ident() != own:
+                return
             def probe():
                 got = GLOBAL_REFRESH_LOCK.acquire(blocking=False)
                 free.append(got)
@@ -461,11 +464,14 @@ class RenewConsistencyTests(unittest.TestCase):
 
     def test_only_a_process_that_serves_requests_warms_subscriptions(self):
         warm = subscription_service.warm_subscription_cache
+        # A refresh thread left by another module shares this mock: count only our read.
+        own, seen = threading.get_ident(), []
+        warm.side_effect = lambda server: seen.append(threading.get_ident())
         for role, calls in (('background', 0), ('combined', 1), ('web', 1)):
-            warm.reset_mock()
+            seen.clear()
             with mock.patch.object(app_module, 'PROCESS_ROLE', role):
                 self._background_read()
-            self.assertEqual(warm.call_count, calls, role)
+            self.assertEqual(seen.count(own), calls, role)
 
     # -- A. the stale cache must not be the baseline --------------------------
 
