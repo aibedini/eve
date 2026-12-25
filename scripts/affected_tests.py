@@ -286,7 +286,7 @@ MAPPING = (
          'tests.test_usage_intelligence_events'],
     )),
     ('panel/services/client_operations.py', (
-        ['tests.test_renew_consistency'],
+        ['tests.test_renew_consistency', 'tests.test_client_operation_guard'],
         ['tests.test_renew_activation_job', 'tests.test_renew_enable',
          'tests.test_client_rotate'],
     )),

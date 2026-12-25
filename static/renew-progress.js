@@ -9,6 +9,8 @@
         current: ['Current', 'در حال انجام'], history: ['History', 'تاریخچه'],
         notification: ['Client notification', 'اطلاع‌رسانی به مشتری'], details: ['Technical details', 'جزئیات فنی'],
         accountInfo: ['Account information', 'اطلاعات حساب'], viewHistory: ['View in recent operations', 'پیگیری در عملیات اخیر'],
+        byAdmin: ['By panel admin', 'توسط مدیریت پنل'],
+        byAdminBody: ['The panel administration is handling this request.', 'پیگیری این درخواست با مدیریت پنل است.'],
         recheck: ['Re-check status', 'بررسی مجدد وضعیت'], retrySms: ['Retry SMS', 'تلاش مجدد ارسال پیامک'],
         repair: ['Retry activation', 'تلاش مجدد فعال‌سازی'],
         background: ['Continue in background', 'ادامه در پس‌زمینه'], done: ['Done', 'تمام'],
@@ -185,9 +187,11 @@
 
     function notificationView(operation, now = Date.now()) {
         const sms = operation.sms || {};
+        // Another admin's payload hides the gateway id but still says one exists.
+        const registered = sms.request_id || sms.registered;
         let status = sms.status || 'waiting';
         if (status === 'waiting' && operation.confirmed) status = 'dispatch_pending';
-        if (status === 'sending' && !sms.request_id && Number.isFinite(Date.parse(sms.scheduled_at))
+        if (status === 'sending' && !registered && Number.isFinite(Date.parse(sms.scheduled_at))
             && now - Date.parse(sms.scheduled_at) > 30000) status = 'stalled';
         const stages = ['pending', 'pending', 'pending', 'pending'];
         let phase = 0, state = 'waiting';
@@ -197,16 +201,16 @@
         if (status === 'dispatch_pending') { phase = 1; state = 'waiting'; }
         else if (status === 'stalled') { phase = 1; state = 'warning'; }
         else if (status === 'sending' || status === 'queued') {
-            phase = sms.request_id ? 2 : 1; state = 'active';
-            if (!sms.request_id) key = 'preparingSms';
-            if (status === 'sending' && sms.request_id) key = 'gatewayProcessing';
+            phase = registered ? 2 : 1; state = 'active';
+            if (!registered) key = 'preparingSms';
+            if (status === 'sending' && registered) key = 'gatewayProcessing';
         } else if (status === 'accepted') {
             phase = 3;
             if (sms.delivery_state === 'unavailable') { key = 'deliveryUnavailable'; state = 'warning'; }
             if (sms.delivery_state === 'unconfirmed') { key = 'deliveryUnconfirmed'; state = 'warning'; }
         } else if (status === 'delivered') { phase = 4; }
         else if (['failed','skipped','manual_review','unknown'].includes(status)) {
-            phase = ['failed','undelivered'].includes(sms.delivery_state) ? 3 : sms.request_id ? 2 : operation.confirmed ? 1 : 0;
+            phase = ['failed','undelivered'].includes(sms.delivery_state) ? 3 : registered ? 2 : operation.confirmed ? 1 : 0;
             state = status === 'failed' ? 'failed' : 'warning';
         }
         for (let index = 0; index < phase; index++) stages[index] = 'complete';
@@ -253,7 +257,7 @@
         const updated = sms.updated_at || sms.scheduled_at;
         toggle('renew-operation-sms-time', Boolean(updated));
         text('renew-operation-sms-time', updated ? t('statusUpdated',{time:formatCheckTime(updated)}) : '');
-        toggle('renew-operation-retry-sms', Boolean(sms.retryable));
+        toggle('renew-operation-retry-sms', operation.mine !== false && Boolean(sms.retryable));
         byId('renew-operation-retry-sms').disabled = busy.has(selected);
     }
 
@@ -291,7 +295,10 @@
             key = 'delayed'; tone = 'warning';
         }
         const detail = (operation.reason_codes || []).filter(code => reasons[code]).map(code => reasons[code][fa ? 1 : 0]).join(' ');
-        return { key, tone, phase, title: t(key), body: t(key === 'updating' ? 'updatingBody' : key + 'Body') + (detail ? ' ' + detail : '') };
+        // These bodies ask for actions that only the admin who ran the request has.
+        const bodyKey = operation.mine === false
+            && ['unknown','partial','failed','auth','delayed','jobRevoking'].includes(key) ? 'byAdmin' : key;
+        return { key, tone, phase, title: t(key), body: t(bodyKey === 'updating' ? 'updatingBody' : bodyKey + 'Body') + (detail ? ' ' + detail : '') };
     }
 
     function mark(el, tone, loading) {
@@ -308,6 +315,7 @@
     }
 
     function renewalChange(operation) {
+        if (operation.mine === false) return null;
         if (['cancelled', 'revoked', 'failed'].includes(operation.state) || operation.localFailure) return null;
         if (operation.state === 'submitting' && operation.jobState !== 'running') {
             const queued = operation.jobState === 'queued';
@@ -329,6 +337,7 @@
         if (operation.days != null) summary.push(operation.days + (fa ? ' روز' : ' days'));
         if (operation.volume_gb != null) summary.push(operation.volume_gb + ' GB');
         if (operation.amount != null) summary.push(Number(operation.amount).toLocaleString(fa ? 'fa-IR' : 'en-US') + ' T');
+        if (operation.mine === false) summary.push(t('byAdmin'));
         text('renew-operation-summary', summary.join(' · '));
         // Avoid repeatedly announcing the same title on routine ledger polls.
         if (byId('renew-operation-title').textContent !== vm.title) {
@@ -368,6 +377,7 @@
         text('renew-operation-copy', canCopy ? operation.copy_text : '');
         text('renew-operation-done', t(complete ? 'done' : 'background'));
         text('renew-operation-background-note', t(complete ? 'historyNote' : 'backgroundNote'));
+        toggle('renew-operation-recheck', operation.mine !== false);
         byId('renew-operation-recheck').disabled = ['cancelled', 'revoked', 'revoking'].includes(operation.state)
             || busy.has(selected) || submitting.has(selected) && operation.state === 'submitting';
         const change = renewalChange(operation);
@@ -382,7 +392,7 @@
             text('renew-operation-change-note', change.note ? t(change.note) : '');
             toggle('renew-operation-change-note', Boolean(change.note));
         }
-        toggle('renew-operation-repair', Boolean(operation.repairable));
+        toggle('renew-operation-repair', operation.mine !== false && Boolean(operation.repairable));
         byId('renew-operation-repair').disabled = busy.has(selected);
         text('renew-operation-recheck', t(busy.has(selected) ? 'checking' : 'recheck'));
         text('renew-operation-diagnostic', JSON.stringify({ operation_id: operation.operation_id,
@@ -442,6 +452,7 @@
                     queued:'jobQueued', running:'jobRunning', done:'jobFinished', uncertain:'jobUncertain',
                     cancelled:'jobCancelled',
                 }[op.state]);
+                if (op.mine === false) status.textContent += ' · ' + t('byAdmin');
                 content.append(name, summary, status);
                 const when = op.created_at || op.finished_at;
                 if (when) {
@@ -450,7 +461,7 @@
                     content.appendChild(date);
                 }
                 row.append(icon, content);
-                if (op.job_id && op.state === 'queued' && ['add', 'renew'].includes(op.action)) {
+                if (op.mine !== false && op.job_id && op.state === 'queued' && ['add', 'renew'].includes(op.action)) {
                     const button = document.createElement('button');
                     button.type = 'button';
                     button.className = 'btn btn-outline';
@@ -458,7 +469,7 @@
                     button.addEventListener('click', () => cancelQueuedJob(op.job_id, button));
                     row.appendChild(button);
                 }
-                if (op.revocable) {
+                if (op.mine !== false && op.revocable) {
                     if (op.operation_id) {
                         const details = document.createElement('button');
                         details.type = 'button';
@@ -734,7 +745,7 @@
 
     async function recheck(forceEnable) {
         const op = operations.get(selected);
-        if (!op || busy.has(op.operation_id)) return;
+        if (!op || op.mine === false || busy.has(op.operation_id)) return;
         const id = op.operation_id;
         const before = JSON.stringify([op.final_state,op.confirmed,op.sms]);
         busy.add(id); render();

@@ -3289,6 +3289,14 @@ html[data-theme="light"] .package-price {
     color: var(--warning);
 }
 
+/* Live status line pinned between a modal's scrolling body and its footer. */
+.modal-status {
+    flex-shrink: 0;
+    margin: 0;
+    padding: 10px 24px;
+    overflow-wrap: anywhere;
+}
+
 .field-note-strong {
     font-weight: 600;
 }

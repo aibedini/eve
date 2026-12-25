@@ -1,6 +1,6 @@
 ﻿# Changelog - Eve
 
-## [2.27.1] - 2026-12-26
+## [2.28.1] - 2026-12-26
 
 ### Fixed
 
@@ -17,6 +17,17 @@
 - Renewal timing now records how long the job waited in the queue (`queue_wait_ms`) and how long the cache update took (`cache_patch_ms`). The slow-renewal log counts the wait and no longer contains the account email.
 - A queued account operation starts at once when the panel runs web and background in separate processes: the request now wakes the queue dispatcher over Redis. Polling remains as the fallback.
 - The dashboard now learns the result of a queued account operation within about a second while the operation is less than a minute old and at most five are being watched.
+
+## [2.28.0] - 2026-12-26
+
+### Added
+
+- Resellers see renewals, creations and edits that other admins ran on the reseller's own accounts in Activity and History. These rows are read only and marked "By panel admin". Work from before the account was theirs, or billed to another reseller, is not shown.
+
+### Fixed
+
+- Add Client stays open after Create and shows the queue and creation status. An error is shown in the same window and the form is kept, so it can be corrected and sent again.
+- When it is not certain whether the account was created, Create asks to check the account first and does not start a second request.
 
 ## [2.27.0] - 2026-12-26
 

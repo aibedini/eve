@@ -514,6 +514,21 @@ class RenewProgressActionsTests(unittest.TestCase):
         self.assertTrue(result['stages'][4][2])
         self.assertTrue(result['stillRevoked'])
 
+    def test_another_admins_operation_offers_no_control_but_keeps_customer_copy(self):
+        result = self.evaluate("""
+            merge({...base,mine:false,state:'completed',confirmed:true,copy_text:'Customer text',
+                amount:null,revocable:true,repairable:true,sms:{status:'failed',retryable:true}});
+            render();
+            return {buttons:buttons(),change:byId('renew-operation-change').hidden,
+                repair:byId('renew-operation-repair').hidden,summary:byId('renew-operation-summary').textContent};
+        """)
+        hidden = {button['id']: button['hidden'] for button in result['buttons']}
+        self.assertEqual(hidden, {'copy-button': False, 'send': False, 'recheck': True, 'done': False})
+        self.assertFalse(result['buttons'][0]['disabled'])
+        self.assertTrue(result['change'])
+        self.assertTrue(result['repair'])
+        self.assertEqual(result['summary'], 'byAdmin')
+
     def test_pending_actions_are_visible_before_and_during_the_server_update(self):
         for state in ('submitting', 'prepared', 'panel_applied'):
             result = self.evaluate("merge({...base,state:%s});render();return {order:actions(),buttons:buttons()};" % json.dumps(state))
