@@ -1825,6 +1825,8 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
         "update_post_ms": None,
         "reset_traffic_ms": None,
         "verify_fetch_ms": None,
+        "cache_patch_ms": None,
+        "queue_wait_ms": g.get('queue_wait_ms'),
         "update_endpoint": None,
         "update_status": None,
     }
@@ -1872,9 +1874,10 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
             client_operation = None
         # Log only slow renews (keeps logs clean)
         try:
-            if timing.get("total_ms") is not None and timing["total_ms"] >= 2000:
+            if (timing.get("total_ms") is not None
+                    and (timing.get("queue_wait_ms") or 0) + timing["total_ms"] >= 2000):
                 app.logger.info(
-                    f"Renew timing: trace={renewal_trace_id}, server={server_id}, inbound={inbound_id}, email={email}, timing={timing}"
+                    f"Renew timing: trace={renewal_trace_id}, server={server_id}, inbound={inbound_id}, timing={timing}"
                 )
         except Exception:
             pass
@@ -3309,6 +3312,7 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                         _write_total = int(target_client.get('totalGB') or 0)
                         _write_expiry = int(target_client.get('expiryTime') or 0)
                         _write_enable = True
+                    t_patch0 = time.perf_counter()
                     mutation = patch_cached_client(
                         server_id, email,
                         client_uuid=str(target_client.get('id')) if target_client and target_client.get('id') else None,
@@ -3321,6 +3325,7 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                         operation='renew',
                         verified_state=verified_state,
                         inbound_id=inbound_id)
+                    timing["cache_patch_ms"] = int((time.perf_counter() - t_patch0) * 1000)
                     cache_sync = bool(mutation)
                 except Exception:
                     app.logger.warning(

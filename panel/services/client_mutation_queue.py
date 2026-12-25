@@ -69,6 +69,7 @@ def enqueue_dashboard_mutation(action):
                 'inbound_id': inbound_id, 'payload': payload, 'base_url': request.url_root,
                 'remote_addr': request.remote_addr,
                 'server_identity': [server.host, str(server.created_at)],
+                'queued_at': time.time(),
             }, sort_keys=True, separators=(',', ':'))
             if len(serialized.encode()) > 32768:
                 return jsonify(success=False, error='Client operation is too large'), 413
@@ -194,6 +195,8 @@ def _dispatch(app, job, data, endpoint, path, payload, **arguments):
                                   environ_overrides={'REMOTE_ADDR': data['remote_addr']}):
         session['admin_id'] = job.admin_id
         g.client_mutation_job = True
+        queued_at = data.get('queued_at')  # absent on jobs queued before the upgrade
+        g.queue_wait_ms = None if queued_at is None else max(0, int((time.time() - queued_at) * 1000))
         try:
             result = app.view_functions['clients.' + endpoint](**arguments)
         except HTTPException as exc:

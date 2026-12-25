@@ -4,8 +4,9 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from json import dumps
+from json import dumps, loads
 from runpy import run_path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 _DB = tempfile.TemporaryDirectory()
@@ -14,7 +15,7 @@ os.environ['FLASK_ENV'] = 'development'
 os.environ['DISABLE_BACKGROUND_THREADS'] = '1'
 os.environ['EVE_SKIP_IMPORT_MIGRATIONS'] = '1'
 
-from flask import jsonify, request, session  # noqa: E402
+from flask import g, jsonify, request, session  # noqa: E402
 import sqlalchemy as sa  # noqa: E402
 from alembic.migration import MigrationContext  # noqa: E402
 from alembic.operations import Operations  # noqa: E402
@@ -245,6 +246,62 @@ class ClientMutationQueueTests(unittest.TestCase):
                                  {'ix_client_mutation_jobs_ready', 'ix_client_mutation_jobs_server'})
         finally:
             engine.dispose()
+
+    def test_queue_wait_is_measured_from_the_first_enqueue(self):
+        seen = []
+
+        def renew(server_id, inbound_id, email):
+            seen.append(g.get('queue_wait_ms'))
+            return jsonify(success=True)
+
+        with patch.object(queue, "time", SimpleNamespace(time=lambda: 1000.0)):
+            self.assertEqual(self.enqueue(1, 'waits').status_code, 202)
+        with patch.object(queue, "time", SimpleNamespace(time=lambda: 1001.0)):
+            # queued_at is not part of the fingerprint: the same id still matches.
+            self.assertEqual(self.enqueue(1, 'waits').status_code, 202)
+        with app.app_context(), patch.dict(app.view_functions, {'clients.renew_client': renew}):
+            job_id = queue.Job.query.one().id
+            with patch('panel.routes.clients._acquire_renew_lock', return_value=None):
+                queue._execute(app, job_id)
+            with patch.object(queue, "time", SimpleNamespace(time=lambda: 1003.5)), \
+                    patch('panel.routes.clients._acquire_renew_lock', return_value='lock'):
+                queue._execute(app, job_id)
+        self.assertEqual(seen, [3500])
+
+    def test_queue_wait_is_unknown_for_old_jobs_and_never_negative(self):
+        seen = []
+
+        def renew(server_id, inbound_id, email):
+            seen.append(g.get('queue_wait_ms'))
+            return jsonify(success=True)
+
+        for number in (1, 2):
+            self.assertEqual(self.enqueue(number, f'old{number}').status_code, 202)
+        with app.app_context(), patch.dict(app.view_functions, {'clients.renew_client': renew}), \
+                patch('panel.routes.clients._acquire_renew_lock', return_value='lock'):
+            for number, queued_at in ((1, None), (2, 4e12)):
+                job = queue.Job.query.filter_by(public_id=f'client-operation-{number}').one()
+                data = loads(job.request_data)
+                data.pop('queued_at')
+                if queued_at:
+                    data['queued_at'] = queued_at
+                job.request_data = dumps(data)
+                db.session.commit()
+                queue._execute(app, job.id)
+        self.assertEqual(seen, [None, 0])
+
+    def test_slow_renew_log_counts_the_queue_wait_and_hides_the_account(self):
+        with patch.object(queue, "time", SimpleNamespace(time=lambda: 1000.0)):
+            self.assertEqual(self.enqueue(1, 'secretaccount').status_code, 202)
+        with app.app_context(), patch.object(queue, "time", SimpleNamespace(time=lambda: 1005.0)), \
+                patch('app.get_xui_session', return_value=(None, 'panel down')), \
+                self.assertLogs(app.logger, 'INFO') as logs:
+            queue._execute(app, queue.Job.query.one().id)
+            body = loads(queue.Job.query.one().result_data)['body']
+        self.assertEqual(body['timing']['queue_wait_ms'], 5000)
+        lines = [line for line in logs.output if 'Renew timing' in line]
+        self.assertEqual(len(lines), 1, logs.output)
+        self.assertNotIn('secretaccount', lines[0])
 
     def test_job_does_not_run_if_its_panel_address_changes(self):
         self.assertEqual(self.enqueue(9, 'account').status_code, 202)

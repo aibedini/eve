@@ -1,5 +1,11 @@
 ﻿# Changelog - Eve
 
+## [2.25.2] - 2026-12-26
+
+### Changed
+
+- Renewal timing now records how long the job waited in the queue (`queue_wait_ms`) and how long the cache update took (`cache_patch_ms`). The slow-renewal log counts the wait and no longer contains the account email.
+
 ## [2.25.1] - 2026-12-26
 
 ### Added

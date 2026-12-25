@@ -950,6 +950,8 @@ class RenewConsistencyTests(unittest.TestCase):
         self.assertTrue(verify['config_applied'])
         self.assertTrue(verify['activation_config_converged'])
         self.assertEqual(payload['client_state']['total_bytes'], 25 * GB)
+        self.assertIsInstance(payload['timing']['cache_patch_ms'], int)
+        self.assertIsNone(payload['timing']['queue_wait_ms'])
 
     # -- I. the durable operation ledger (the screenshot bug) -----------------
 
