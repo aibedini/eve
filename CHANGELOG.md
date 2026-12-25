@@ -1,5 +1,11 @@
 ﻿# Changelog - Eve
 
+## [2.25.5] - 2026-12-26
+
+### Fixed
+
+- When activation completes after the renewal request has ended, the dashboard cache now receives the limit, expiry, state and usage from that panel read, so the card no longer waits for the next full read.
+
 ## [2.25.4] - 2026-12-26
 
 ### Changed
