@@ -2044,10 +2044,13 @@ def _sync_server_snapshot(server_id: int):
     # pass is capped (`EVE_SUBSCRIPTION_PREWARM_LIMIT`), so the extra panel calls
     # are bounded by the cache TTL. A failure here must never break the fetch.
     # Outside GLOBAL_REFRESH_LOCK: it reads the panel, and every cache writer waits
-    # on that lock.
+    # on that lock. The cache is per process, so a dedicated background process
+    # would fill one that no public request ever reads.
     try:
+        from app import PROCESS_ROLE  # deferred: app-level constant
         from panel.services.subscription import warm_subscription_cache
-        warm_subscription_cache(server)
+        if PROCESS_ROLE != 'background':
+            warm_subscription_cache(server)
     except Exception:
         pass
     stage('subscription_warm')

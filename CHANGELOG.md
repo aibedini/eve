@@ -12,6 +12,7 @@
 
 ### Changed
 
+- A dedicated background process no longer prepares subscription responses in advance: the response cache is per process, so no public request could read them.
 - Renewal timing also records the preparation, verification, activation convergence and closing stages (`prepare_ms`, `verify_total_ms`, `converge_ms`, `finish_ms`).
 - Renewal timing now records how long the job waited in the queue (`queue_wait_ms`) and how long the cache update took (`cache_patch_ms`). The slow-renewal log counts the wait and no longer contains the account email.
 - A queued account operation starts at once when the panel runs web and background in separate processes: the request now wakes the queue dispatcher over Redis. Polling remains as the fallback.

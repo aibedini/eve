@@ -459,6 +459,14 @@ class RenewConsistencyTests(unittest.TestCase):
         stages = [kw for name, kw in events if name == 'sync.server.stages']
         self.assertIn('subscription_warm_ms', stages[0])
 
+    def test_only_a_process_that_serves_requests_warms_subscriptions(self):
+        warm = subscription_service.warm_subscription_cache
+        for role, calls in (('background', 0), ('combined', 1), ('web', 1)):
+            warm.reset_mock()
+            with mock.patch.object(app_module, 'PROCESS_ROLE', role):
+                self._background_read()
+            self.assertEqual(warm.call_count, calls, role)
+
     # -- A. the stale cache must not be the baseline --------------------------
 
     def test_a_a_stale_cache_row_is_rejected_as_the_renewal_baseline(self):
