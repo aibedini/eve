@@ -51,6 +51,9 @@ jobs:
         uses: pypa/gh-action-pip-audit@1220774d901786e6f652ae159f7b6bc8fea6d266 # v1.1.0
         with:
           inputs: requirements.lock
+          # Pillow ImageMath only, which Eve never calls, and no fixed release exists
+          # yet. Remove this line once Pillow ships a fix.
+          ignore-vulns: CVE-2026-137940
 
       # setup-trivy is pinned to an exact Trivy version and given the job
       # token: the previous composite trivy-action passed an empty token to
