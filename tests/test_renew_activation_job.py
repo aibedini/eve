@@ -103,6 +103,48 @@ class ReconcilerTests(unittest.TestCase):
         db.session.refresh(operation)
         self.assertEqual(operation.state, 'completed')
 
+    def test_late_activation_writes_the_read_numbers_into_the_cache(self):
+        operation = self._operation()
+        layers = _layers(converged=True)
+        layers.traffic_up, layers.traffic_down = 7, 9
+        patch_cache = mock.Mock()
+        job.reconcile_operation(operation, read_layers=lambda: layers,
+                                patch_cache=patch_cache)
+        patch_cache.assert_called_once_with(
+            1, 'renewed@example.com', total_gb_bytes=EXPECTED['totalGB'],
+            expiry_ts=EXPECTED['expiryTime'], enable=True, up=7, down=9,
+            operation='renew', inbound_id=1)
+
+    def test_numbers_the_panel_did_not_report_are_not_written_as_zero(self):
+        patch_cache = mock.Mock()
+        job.reconcile_operation(self._operation(),
+                                read_layers=lambda: _layers(converged=True),
+                                patch_cache=patch_cache)
+        kwargs = patch_cache.call_args.kwargs
+        self.assertIsNone(kwargs['up'])
+        self.assertIsNone(kwargs['down'])
+
+    def test_a_cache_failure_changes_neither_the_state_nor_the_message(self):
+        operation = self._operation()
+        notify = mock.Mock(return_value={'sent': True})
+        with self.assertLogs(job.logger, 'ERROR') as logs:
+            result = job.reconcile_operation(
+                operation, read_layers=lambda: _layers(converged=True), notify=notify,
+                patch_cache=mock.Mock(side_effect=RuntimeError('renewed@example.com')))
+        self.assertEqual(result['action'], 'completed')
+        self.assertEqual(result['confirmation'], {'sent': True})
+        notify.assert_called_once()
+        db.session.refresh(operation)
+        self.assertEqual(operation.state, 'completed')
+        self.assertNotIn('renewed@example.com', '\n'.join(logs.output))
+
+    def test_the_cache_is_not_patched_while_activation_is_pending(self):
+        patch_cache = mock.Mock()
+        job.reconcile_operation(self._operation(),
+                                read_layers=lambda: _layers(node_pending=True),
+                                patch_cache=patch_cache)
+        patch_cache.assert_not_called()
+
     def test_a_node_pending_panel_is_waited_for_not_rewritten(self):
         operation = self._operation()
         calls = []

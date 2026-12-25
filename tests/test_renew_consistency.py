@@ -30,6 +30,7 @@ import copy
 import json
 import os
 import tempfile
+import threading
 import time
 import unittest
 from datetime import datetime, timedelta
@@ -52,6 +53,7 @@ from app import (  # noqa: E402
     db,
 )
 from panel.core import client_events, refresh_policy, snapshot_delta  # noqa: E402
+from panel.core.redis_client import GLOBAL_REFRESH_LOCK  # noqa: E402
 from panel.adapters import xui as xui_adapter  # noqa: E402
 from panel.jobs import refresh as refresh_jobs  # noqa: E402
 from panel.models import RenewalEvent  # noqa: E402
@@ -428,6 +430,48 @@ class RenewConsistencyTests(unittest.TestCase):
     def sms_fired(self):
         """Whether the customer renewal SMS was dispatched."""
         return bool(self.sms_fire.called)
+
+    def test_subscription_warm_up_does_not_hold_the_snapshot_lock(self):
+        """Every cache writer in the process waits on this lock; warm-up reads panels."""
+        free, events = [], []
+        own = threading.get_ident()
+
+        def warm(server):
+            if threading.get_ident() != own:
+                return
+            def probe():
+                got = GLOBAL_REFRESH_LOCK.acquire(blocking=False)
+                free.append(got)
+                if got:
+                    GLOBAL_REFRESH_LOCK.release()
+            thread = threading.Thread(target=probe)
+            thread.start()
+            thread.join(5)
+            committed = [ib for ib in GLOBAL_SERVER_DATA['inbounds']
+                         if ib.get('server_id') == self.server.id]
+            free.append(bool(committed))
+            raise RuntimeError('a failing warm-up never breaks the read')
+
+        GLOBAL_SERVER_DATA['inbounds'] = []
+        subscription_service.warm_subscription_cache.side_effect = warm
+        with mock.patch.object(refresh_policy, 'sync_event',
+                               side_effect=lambda name, **kw: events.append((name, kw))):
+            result = self._background_read()
+        self.assertEqual(result['server_id'], self.server.id)
+        self.assertEqual(free, [True, True], 'lock free, and the new block committed')
+        stages = [kw for name, kw in events if name == 'sync.server.stages']
+        self.assertIn('subscription_warm_ms', stages[0])
+
+    def test_only_a_process_that_serves_requests_warms_subscriptions(self):
+        warm = subscription_service.warm_subscription_cache
+        # A refresh thread left by another module shares this mock: count only our read.
+        own, seen = threading.get_ident(), []
+        warm.side_effect = lambda server: seen.append(threading.get_ident())
+        for role, calls in (('background', 0), ('combined', 1), ('web', 1)):
+            seen.clear()
+            with mock.patch.object(app_module, 'PROCESS_ROLE', role):
+                self._background_read()
+            self.assertEqual(seen.count(own), calls, role)
 
     # -- A. the stale cache must not be the baseline --------------------------
 
@@ -849,6 +893,7 @@ class RenewConsistencyTests(unittest.TestCase):
         self.assertTrue(payload.get('config_applied'), payload)
         self.assertEqual(payload['final_state'], 'CONFIG_APPLIED_ACTIVATION_PENDING')
         self.assertEqual(payload['verify']['repair_attempts'], 1)
+        self.assertIsInstance(payload['timing']['converge_ms'], int)
         self.assertEqual(Transaction.query.filter_by(client_email=EMAIL).count(), 1)
         self.assertTrue(self.sms_fired())
 
@@ -950,6 +995,11 @@ class RenewConsistencyTests(unittest.TestCase):
         self.assertTrue(verify['config_applied'])
         self.assertTrue(verify['activation_config_converged'])
         self.assertEqual(payload['client_state']['total_bytes'], 25 * GB)
+        self.assertIsInstance(payload['timing']['cache_patch_ms'], int)
+        self.assertIsNone(payload['timing']['queue_wait_ms'])
+        for stage in ('prepare_ms', 'verify_total_ms', 'finish_ms'):
+            self.assertIsInstance(payload['timing'][stage], int, stage)
+        self.assertIsNone(payload['timing']['converge_ms'], 'nothing to converge')
 
     # -- I. the durable operation ledger (the screenshot bug) -----------------
 

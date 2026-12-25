@@ -20,15 +20,63 @@ from panel.models import Admin, ClientOwnership, Server
 from panel.models.finance import ClientMutationJob as Job, ClientOperation
 from panel.adapters import xui
 from panel.core.advisory_lock import resource_lock
+from panel.core.redis_client import get_redis
 from panel.services import xui_compat
 
 _WAKE = threading.Event()
 _ACTIONS = {'add': 'add_client', 'edit': 'edit_client', 'renew': 'renew_client'}
 _PARALLELISM = 10
+# Web and background are separate processes: _WAKE alone never reaches the dispatcher.
+WAKE_CHANNEL = 'eve:client_jobs:wake'
+_wake_listener = None
+_wake_listener_lock = threading.Lock()
 
 
 def _now():
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _publish_wake():
+    """Best effort: the dispatcher still polls when Redis is missing or failing."""
+    try:
+        client = get_redis()
+        if client is not None:
+            client.publish(WAKE_CHANNEL, '1')
+    except Exception:
+        pass
+
+
+def _listen_for_wake():
+    while True:
+        pubsub = None
+        try:
+            pubsub = get_redis().pubsub(ignore_subscribe_messages=True)
+            pubsub.subscribe(WAKE_CHANNEL)
+            while True:
+                message = pubsub.get_message(timeout=1.0)
+                if message and message.get('type') == 'message':
+                    _WAKE.set()
+        except Exception:
+            time.sleep(5)
+        finally:
+            try:
+                if pubsub is not None:
+                    pubsub.close()
+            except Exception:
+                pass
+
+
+def _start_wake_listener():
+    """One subscriber thread per process. Safe to call repeatedly."""
+    global _wake_listener
+    with _wake_listener_lock:
+        if _wake_listener is not None and _wake_listener.is_alive():
+            return
+        if get_redis() is None:
+            return
+        _wake_listener = threading.Thread(
+            target=_listen_for_wake, name='eve-client-job-wake', daemon=True)
+        _wake_listener.start()
 
 
 def _scope(email):
@@ -69,6 +117,7 @@ def enqueue_dashboard_mutation(action):
                 'inbound_id': inbound_id, 'payload': payload, 'base_url': request.url_root,
                 'remote_addr': request.remote_addr,
                 'server_identity': [server.host, str(server.created_at)],
+                'queued_at': time.time(),
             }, sort_keys=True, separators=(',', ':'))
             if len(serialized.encode()) > 32768:
                 return jsonify(success=False, error='Client operation is too large'), 413
@@ -88,6 +137,7 @@ def enqueue_dashboard_mutation(action):
                 if job is None or job.admin_created_at != admin.created_at or job.request_hash != fingerprint:
                     return jsonify(success=False, error='Client operation ID already used'), 409
             _WAKE.set()
+            _publish_wake()
             return jsonify(success=True, job_id=key, state=job.state), 202
         return wrapped
     return decorate
@@ -255,6 +305,8 @@ def _dispatch(app, job, data, endpoint, path, payload, **arguments):
                                   environ_overrides={'REMOTE_ADDR': data['remote_addr']}):
         session['admin_id'] = job.admin_id
         g.client_mutation_job = True
+        queued_at = data.get('queued_at')  # absent on jobs queued before the upgrade
+        g.queue_wait_ms = None if queued_at is None else max(0, int((time.time() - queued_at) * 1000))
         try:
             result = app.view_functions['clients.' + endpoint](**arguments)
         except HTTPException as exc:
@@ -370,6 +422,8 @@ def _drain_jobs(app):
     with ThreadPoolExecutor(max_workers=_PARALLELISM, thread_name_prefix='client-mutation') as pool:
         while True:
             try:
+                # Repeated here so a Redis that was down at boot is picked up later.
+                _start_wake_listener()
                 with app.app_context():
                     if recover:
                         # A previous process may have reached the panel before it stopped.

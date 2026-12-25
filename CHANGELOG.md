@@ -1,5 +1,23 @@
 ﻿# Changelog - Eve
 
+## [2.28.1] - 2026-12-26
+
+### Fixed
+
+- When activation completes after the renewal request has ended, the dashboard cache now receives the limit, expiry, state and usage from that panel read, so the card no longer waits for the next full read.
+- Renewals no longer wait many seconds while a background read prepares subscription responses: that work now runs after the shared cache lock is released, and a response prepared during a credential change is discarded.
+- Old usage no longer returns to the dashboard after a traffic reset when the panel's inbound list still reports the pre-reset numbers, both after a renewal with reset and after a manual reset.
+- Watching queued account operations no longer exhausts the general rate limit: the job status read now uses the same budget as the renewal progress window.
+- A second change to an account shortly after a traffic reset no longer drops the protection against the old usage returning.
+
+### Changed
+
+- A dedicated background process no longer prepares subscription responses in advance: the response cache is per process, so no public request could read them.
+- Renewal timing also records the preparation, verification, activation convergence and closing stages (`prepare_ms`, `verify_total_ms`, `converge_ms`, `finish_ms`).
+- Renewal timing now records how long the job waited in the queue (`queue_wait_ms`) and how long the cache update took (`cache_patch_ms`). The slow-renewal log counts the wait and no longer contains the account email.
+- A queued account operation starts at once when the panel runs web and background in separate processes: the request now wakes the queue dispatcher over Redis. Polling remains as the fallback.
+- The dashboard now learns the result of a queued account operation within about a second while the operation is less than a minute old and at most five are being watched.
+
 ## [2.28.0] - 2026-12-26
 
 ### Added

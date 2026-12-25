@@ -2035,20 +2035,25 @@ def _sync_server_snapshot(server_id: int):
             indexes.pop(int(server.id), None)
         GLOBAL_SERVER_DATA['normalized_indexes'] = indexes
 
-        # Phase 7: this reconciler is the right place to keep the public subscription
-        # responses warm, so a VPN client request is answered from the cache and never
-        # touches X-UI. Each id is only read when its entry is missing/expired and the
-        # pass is capped (`EVE_SUBSCRIPTION_PREWARM_LIMIT`), so the extra panel calls
-        # are bounded by the cache TTL. A failure here must never break the fetch.
-        try:
-            from panel.services.subscription import warm_subscription_cache
-            warm_subscription_cache(server)
-        except Exception:
-            pass
-
     memory_probe.record(probe_cycle, 'after_snapshot_commit', counts=probe_counts)
-
     stage('snapshot')
+
+    # Phase 7: this reconciler is the right place to keep the public subscription
+    # responses warm, so a VPN client request is answered from the cache and never
+    # touches X-UI. Each id is only read when its entry is missing/expired and the
+    # pass is capped (`EVE_SUBSCRIPTION_PREWARM_LIMIT`), so the extra panel calls
+    # are bounded by the cache TTL. A failure here must never break the fetch.
+    # Outside GLOBAL_REFRESH_LOCK: it reads the panel, and every cache writer waits
+    # on that lock. The cache is per process, so a dedicated background process
+    # would fill one that no public request ever reads.
+    try:
+        from app import PROCESS_ROLE  # deferred: app-level constant
+        from panel.services.subscription import warm_subscription_cache
+        if PROCESS_ROLE != 'background':
+            warm_subscription_cache(server)
+    except Exception:
+        pass
+    stage('subscription_warm')
     refresh_policy.sync_event('sync.server.stages', server_id=server.id,
                               source='traffic_snapshot' if delta is not None else 'rest',
                               total_ms=round((time.perf_counter() - started) * 1000, 1), **timings)
@@ -2088,6 +2093,22 @@ def _block_signature(inbounds):
     return (count, up, down, total, enabled, expiry)
 
 
+def _fence_key(email):
+    return str(email or '').replace(' ', '').lower()
+
+
+def _live_reset_pair(server_id, *emails) -> dict:
+    """The pre-reset counters still held by a live fence of this client."""
+    wanted = {_fence_key(email) for email in emails}
+    for key, fence in refresh_policy.client_fences(server_id).items():
+        until = fence.get('before_expires_at') or fence.get('expires_at')
+        if (_fence_key(key) in wanted and fence.get('before_up') is not None
+                and float(until or 0) > time.time()):
+            return {'before_up': fence['before_up'], 'before_down': fence['before_down'],
+                    'before_expires_at': until}
+    return {}
+
+
 def _apply_client_fences(server_id, inbounds, *, now=None):
     """Refuse to let a slower aggregate read revert a verified client mutation.
 
@@ -2105,6 +2126,11 @@ def _apply_client_fences(server_id, inbounds, *, now=None):
     the expiry are held until the aggregate AGREES, because they can move in either
     direction and only agreement proves the panel caught up.
 
+    After a traffic reset the verified counters are about zero, so "at or above" would
+    accept the old usage. Such a fence also holds the pre-reset pair, and a read at or
+    past halfway back to it is stale. Accepted limit: a very small old usage that is
+    genuinely passed again within the fence life (30 s) is shown late, never lost.
+
     The fence is dropped as soon as the aggregate agrees, so it can never pin a value the
     panel genuinely changed. It lives here, next to the cache write-through, because
     EVERY panel read has to pass it: the per-server scheduler, the recovery sweep, and
@@ -2113,14 +2139,13 @@ def _apply_client_fences(server_id, inbounds, *, now=None):
     fences = refresh_policy.client_fences(server_id, now=now)
     if not fences:
         return inbounds
-    normalised = {
-        str(key).replace(' ', '').lower(): value for key, value in fences.items()
-    }
+    normalised = {_fence_key(key): value for key, value in fences.items()}
+    moment = time.time() if now is None else float(now)
     thresholds = None
     lang = None
     for inbound in (inbounds or []):
         for client in (inbound.get('clients') or []):
-            lookup = str(client.get('email') or '').replace(' ', '').lower()
+            lookup = _fence_key(client.get('email'))
             fence = normalised.get(lookup)
             if not fence:
                 continue
@@ -2158,7 +2183,15 @@ def _apply_client_fences(server_id, inbounds, *, now=None):
             want_total = _as_int(fence.get('total_bytes'))
             want_expiry = _as_int(fence.get('expiry_time'))
 
-            counters_caught_up = cur_up >= want_up and cur_down >= want_down
+            before_up = _as_int(fence.get('before_up'))
+            before_down = _as_int(fence.get('before_down'))
+            before_until = fence.get('before_expires_at')
+            stale = (before_up is not None and before_down is not None
+                     and (before_until is None or moment < float(before_until))
+                     and before_up + before_down > want_up + want_down
+                     and 2 * (cur_up + cur_down - want_up - want_down)
+                     >= before_up + before_down - want_up - want_down)
+            counters_caught_up = not stale and cur_up >= want_up and cur_down >= want_down
             config_caught_up = (_agree('total_bytes', cur_total, want_total)
                                 and _agree('expiry_time', cur_expiry, want_expiry))
             if counters_caught_up and config_caught_up:
@@ -2171,8 +2204,8 @@ def _apply_client_fences(server_id, inbounds, *, now=None):
                 from app import _get_dashboard_status_thresholds, _get_panel_ui_lang
                 thresholds = _get_dashboard_status_thresholds()
                 lang = _get_panel_ui_lang()
-            client['up'] = max(cur_up, want_up)
-            client['down'] = max(cur_down, want_down)
+            client['up'] = want_up if stale else max(cur_up, want_up)
+            client['down'] = want_down if stale else max(cur_down, want_down)
             if not config_caught_up:
                 if raw is None:
                     raw = {}
@@ -2427,6 +2460,16 @@ def patch_cached_client(server_id, email, *, client_uuid=None, new_email=None,
     effective_up = up if up is not None else (verified or {}).get('used_up')
     effective_down = down if down is not None else (verified or {}).get('used_down')
     changed = False
+    # A write that lowers the counters is a traffic reset. The old pair has to be read
+    # before the patch below overwrites it, so the fence can recognise it later.
+    before = {}
+    if publish and effective_up is not None and effective_down is not None:
+        with GLOBAL_REFRESH_LOCK:
+            cached = [(int(cd.get('up') or 0), int(cd.get('down') or 0)) for _ib, cd in
+                      _iter_cached_client_copies(server_id, email, client_uuid)]
+        old_up, old_down = max(cached, key=sum, default=(0, 0))
+        if int(effective_up) + int(effective_down) < old_up + old_down:
+            before = {'before_up': old_up, 'before_down': old_down}
     operation = operation or ('rotate' if new_email else 'update')
     revision_before = get_server_revision(server_id) if publish else None
     patched_row = None
@@ -2446,10 +2489,18 @@ def patch_cached_client(server_id, email, *, client_uuid=None, new_email=None,
         # write immediately, but its aggregate inbound list can lag by a poll; the
         # fence tells the fetcher to hold the verified counters until the slower
         # view catches up (panel/jobs/schedulers.py: _apply_client_fences).
-        if verified:
+        # A manual reset has no read-back; it still needs the fence.
+        fence_state = verified
+        if fence_state is None and before and up == 0 and down == 0:
+            fence_state = {'used_up': 0, 'used_down': 0, 'expiry_time': None,
+                           'total_bytes': total_gb_bytes}
+        if fence_state:
             try:
+                fence_email = fence_state.get('email') or new_email or email
+                # This write replaces a live fence; a reset pair on it still applies.
+                before = before or _live_reset_pair(server_id, fence_email, email)
                 refresh_policy.record_client_fence(
-                    server_id, verified.get('email') or new_email or email, verified)
+                    server_id, fence_email, fence_state, **before)
             except Exception:
                 pass
     try:

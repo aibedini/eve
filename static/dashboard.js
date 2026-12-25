@@ -3288,6 +3288,12 @@
 
     const clientJobs = new Map();
 
+    // A young watch is what the operator is waiting on: poll it every second unless
+    // many jobs are watched. No long polling: web workers have only a few threads.
+    function clientJobPollDelay(delay, ageMs, watched) {
+        return Math.min(ageMs < 60000 && watched <= 5 ? 1000 : 4000, delay * 1.5);
+    }
+
     async function watchClientJob(id, state, email, action, onState) {
         const updateActivity = state => {
             clientJobs.set(id, state);
@@ -3296,6 +3302,7 @@
         updateActivity(state === 'running' ? 'running' : 'queued');
         onState?.(state);
         let delay = 350;
+        const started = Date.now();
         try {
             for (;;) {
                 await new Promise(resolve => setTimeout(resolve, delay));
@@ -3330,7 +3337,7 @@
                     updateActivity(job.state);
                     onState?.(job.state);
                 }
-                delay = Math.min(4000, delay * 1.5);
+                delay = clientJobPollDelay(delay, Date.now() - started, clientJobs.size);
             }
         } finally {
             clientJobs.delete(id);

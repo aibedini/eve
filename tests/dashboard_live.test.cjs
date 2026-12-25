@@ -398,6 +398,20 @@ test('boot cache paints the stored snapshot without claiming freshness', async (
     assert.equal(await f.dashboard.paintFromBootCache(), false);
 });
 
+test('a queued operation is polled every second while the watch is young', () => {
+    const source = fs.readFileSync(path.join(root, 'static/dashboard.js'), 'utf8');
+    const rule = source.match(/function clientJobPollDelay\([\s\S]*?\n    \}/);
+    assert.ok(rule, 'clientJobPollDelay is missing');
+    const next = vm.runInNewContext(`(${rule[0]})`);
+    assert.equal(next(350, 0, 1), 525);
+    assert.equal(next(787.5, 2000, 5), 1000);
+    assert.equal(next(1000, 59999, 5), 1000);
+    assert.equal(next(1000, 60000, 1), 1500);
+    assert.equal(next(1000, 1000, 6), 1500);
+    assert.equal(next(5000, 1000, 1), 1000);
+    assert.equal(next(5000, 90000, 1), 4000);
+});
+
 // A v3 cookie-login server: GET /api/servers was answered before the web process
 // had any capability evidence, so only the status list knows the generation.
 function v3Fixture(supports = false, token = false) {

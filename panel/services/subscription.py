@@ -22,7 +22,7 @@ from panel.adapters.xui import (
     server_is_v3,
 )
 from panel.core import subscription_cache
-from panel.core.redis_client import GLOBAL_SERVER_DATA
+from panel.core.redis_client import GLOBAL_SERVER_DATA, get_server_revision
 from panel.services import xui_compat
 
 
@@ -1207,9 +1207,16 @@ def warm_subscription_cache(server, *, limit=None):
         key = subscription_cache.make_key(server_id, sub_id, 'fast')
         if subscription_cache.get(key) is not None:
             continue
+        # A write moves the revision, then invalidates. A render that overlaps one
+        # may hold the old credentials and must not stay in the cache.
+        revision = get_server_revision(server_id)
         rendered = render_fast_subscription(server, sub_id)
-        if not rendered:
+        if not rendered or get_server_revision(server_id) != revision:
             continue
         if subscription_cache.set(key, rendered, variant='fast'):
+            if get_server_revision(server_id) != revision:
+                # The write landed between the check and the store.
+                subscription_cache.invalidate_server(server_id)
+                continue
             warmed += 1
     return warmed

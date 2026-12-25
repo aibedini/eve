@@ -69,7 +69,8 @@ def pending_operations(*, limit: int = BATCH, now=None) -> list:
 
 
 def reconcile_operation(operation, *, read_layers=None, repair=None,
-                        finalize=None, limits=None, notify=None) -> dict:
+                        finalize=None, limits=None, notify=None,
+                        patch_cache=None) -> dict:
     """One activation-only reconciliation attempt for one renewal operation.
 
     Everything that touches the panel is injected, so the state machine is testable
@@ -123,6 +124,7 @@ def reconcile_operation(operation, *, read_layers=None, repair=None,
     if layers.final_state == renew_activation.STATE_APPLIED_ACTIVE:
         renew_finalization.mark_activation_converged(
             operation, payload={'runtime_sync_state': layers.runtime_sync_state})
+        _patch_dashboard_cache(operation, layers, patch_cache)
         # The customer message belongs to the operation, so the path that observes
         # convergence FIRST is the one that sends it - even when the browser that
         # started the renewal is long gone.
@@ -180,6 +182,25 @@ def reconcile_operation(operation, *, read_layers=None, repair=None,
     operation.updated_at = datetime.utcnow()
     db.session.commit()
     return result
+
+
+def _patch_dashboard_cache(operation, layers, patch_cache=None) -> None:
+    """Put this read's numbers on the dashboard card; no extra panel request.
+
+    None means the panel did not report the value, so the cached one is kept.
+    Best effort: the activation is already recorded and must stay that way.
+    """
+    try:
+        if patch_cache is None:
+            from panel.jobs.refresh import patch_cached_client as patch_cache  # deferred
+        patch_cache(
+            operation.server_id, operation.client_email,
+            total_gb_bytes=layers.global_total, expiry_ts=layers.global_expiry,
+            enable=layers.global_enable, up=layers.traffic_up, down=layers.traffic_down,
+            operation='renew', inbound_id=operation.inbound_id)
+    except Exception as exc:
+        logger.error('[renew-activation] cache update failed for %s (%s)',
+                     operation.idempotency_key, type(exc).__name__)
 
 
 def _send_confirmation(operation, *, activation_converged, node_pending=None):
