@@ -1,5 +1,14 @@
 ﻿# Changelog - Eve
 
+## [2.25.0] - 2026-12-26
+
+### Fixed
+
+- Add and Edit Announcement open at once in Subscription Page Manager. The server list loads in the background from a small endpoint instead of the full client inventory, which took 12 to 34 seconds in production and could exhaust the web worker's threads.
+- Editing an announcement no longer clears or rewrites its saved servers and inbounds unless they are changed in the form.
+- Deleting a campaign removes its deliveries in one statement, and Save and Delete cannot be sent twice.
+- The announcement list refreshes on its own only while a campaign is queued or sending, never overlaps itself, and uses a fixed number of queries.
+
 ## [2.24.2] - 2026-12-08
 
 ### Fixed

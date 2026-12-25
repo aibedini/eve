@@ -1,3 +1,26 @@
+# Eve - Xui Manager v2.25.0
+
+## [2.25.0] - 2026-12-26
+
+Add and Edit Announcement in Subscription Page Manager now open at once. Before this release they waited for the full client inventory, which took 12 to 34 seconds in production and could leave the panel unresponsive. The form now loads only server and inbound names, in the background, with a Retry button if that fails.
+
+Editing an announcement keeps its saved servers and inbounds unless you change them. Deleting a campaign with many recipients is faster, and Save and Delete cannot be sent twice. The list refreshes on its own only while a campaign is queued or sending.
+
+This release also contains the changes committed since 2.24.0:
+
+- Cancellation and reversal of purchases and renewals, also from the renewal dialog
+- 3x-ui live telemetry, X-UI recovery history and pilot live sync
+- Telegram operations and a follow-up SMS for Royalty renewals
+- Expiry SMS stays queued until its configured warning window
+- Server details, redesigned Xray traffic views and scheduled daily X-UI restarts
+- Live BNQO network monitoring and capacity tests
+- Renewal progress is kept when X-UI activation times out
+- Faster subscription loading, support chat and inbound ping
+
+The announcement change needs no schema migration or new dependency. Upgrading from 2.24.0 does run the migrations of the changes listed above. Updating restarts the panel and may briefly interrupt access.
+
+Validation: the affected test modules, the design audit and a browser check of add, edit, retry, save and delete passed. The full test suite was not run.
+
 # Eve - Xui Manager v2.24.0
 
 ## [2.24.0] - 2026-12-06
