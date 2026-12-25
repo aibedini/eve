@@ -1,5 +1,11 @@
 ﻿# Changelog - Eve
 
+## [2.25.3] - 2026-12-26
+
+### Changed
+
+- A queued account operation starts at once when the panel runs web and background in separate processes: the request now wakes the queue dispatcher over Redis. Polling remains as the fallback.
+
 ## [2.25.2] - 2026-12-26
 
 ### Changed

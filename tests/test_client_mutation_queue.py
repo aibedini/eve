@@ -1,6 +1,7 @@
 import os
 import tempfile
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -302,6 +303,66 @@ class ClientMutationQueueTests(unittest.TestCase):
         lines = [line for line in logs.output if 'Renew timing' in line]
         self.assertEqual(len(lines), 1, logs.output)
         self.assertNotIn('secretaccount', lines[0])
+
+    def test_enqueue_wakes_the_dispatcher_process_without_account_data(self):
+        published = []
+        fake = SimpleNamespace(publish=lambda channel, data: published.append((channel, data)))
+        with patch.object(queue, 'get_redis', return_value=fake):
+            self.assertEqual(self.enqueue(1, 'secretaccount').status_code, 202)
+        self.assertEqual(published, [(queue.WAKE_CHANNEL, '1')])
+
+    def test_enqueue_succeeds_without_redis_or_when_publishing_fails(self):
+        def boom(*_args):
+            raise ConnectionError('redis down')
+
+        for number, fake in ((1, None), (2, SimpleNamespace(publish=boom))):
+            with patch.object(queue, 'get_redis', return_value=fake):
+                self.assertEqual(self.enqueue(number, f'calm{number}').status_code, 202)
+
+    def test_one_listener_wakes_the_dispatcher_and_survives_a_lost_connection(self):
+        woken, finish, closed, subscribed, backoffs = (
+            threading.Event(), threading.Event(), [], [], [])
+
+        class PubSub:
+            def subscribe(self, channel):
+                subscribed.append(channel)
+                if len(subscribed) == 1:
+                    raise ConnectionError('lost')
+
+            def get_message(self, timeout):
+                if not woken.is_set():
+                    return {'type': 'message', 'data': '1'}
+                finish.wait(5)
+                raise SystemExit  # ends the daemon thread quietly
+
+            def close(self):
+                closed.append(True)
+
+        class Wake:
+            def set(self):
+                woken.set()
+
+        fake = SimpleNamespace(pubsub=lambda **_kwargs: PubSub())
+        clock = SimpleNamespace(sleep=backoffs.append, time=time.time)
+        with patch.object(queue, 'get_redis', return_value=fake), \
+                patch.object(queue, '_WAKE', Wake()), patch.object(queue, 'time', clock), \
+                patch.object(queue, '_wake_listener', None):
+            queue._start_wake_listener()
+            thread = queue._wake_listener
+            self.assertTrue(woken.wait(5))
+            queue._start_wake_listener()
+            self.assertIs(queue._wake_listener, thread, 'a second start must not add a thread')
+            finish.set()
+            thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(subscribed, [queue.WAKE_CHANNEL] * 2)
+        self.assertEqual((len(backoffs), len(closed)), (1, 2))
+
+    def test_listener_is_not_started_without_redis(self):
+        with patch.object(queue, 'get_redis', return_value=None), \
+                patch.object(queue, '_wake_listener', None):
+            queue._start_wake_listener()
+            self.assertIsNone(queue._wake_listener)
 
     def test_job_does_not_run_if_its_panel_address_changes(self):
         self.assertEqual(self.enqueue(9, 'account').status_code, 202)
