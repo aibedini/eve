@@ -5,6 +5,7 @@
 ### Fixed
 
 - When activation completes after the renewal request has ended, the dashboard cache now receives the limit, expiry, state and usage from that panel read, so the card no longer waits for the next full read.
+- Renewals no longer wait many seconds while a background read prepares subscription responses: that work now runs after the shared cache lock is released, and a response prepared during a credential change is discarded.
 - Old usage no longer returns to the dashboard after a traffic reset when the panel's inbound list still reports the pre-reset numbers, both after a renewal with reset and after a manual reset.
 - Watching queued account operations no longer exhausts the general rate limit: the job status read now uses the same budget as the renewal progress window.
 - A second change to an account shortly after a traffic reset no longer drops the protection against the old usage returning.

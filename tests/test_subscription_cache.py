@@ -16,6 +16,7 @@ os.environ["DISABLE_BACKGROUND_THREADS"] = "1"
 
 from app import Server, app, db  # noqa: E402
 from panel.core import subscription_cache  # noqa: E402
+from panel.core.redis_client import bump_server_revision  # noqa: E402
 from panel.routes import subscription_pages as sp  # noqa: E402
 from panel.services import subscription as subscription_service  # noqa: E402
 
@@ -222,6 +223,41 @@ class SubscriptionRouteCacheTests(unittest.TestCase):
         self.assertIsNone(first.headers.get('X-Eve-Cache'))
         self.assertIsNone(second.headers.get('X-Eve-Cache'))
         self.assertEqual(self.calls['configs'], 2)
+
+    def _warm_one(self):
+        from panel.core.redis_client import GLOBAL_SERVER_DATA
+        row = {'email': 'bob', 'raw_client': {'email': 'bob', 'subId': SUB_ID}}
+        with mock.patch.dict(GLOBAL_SERVER_DATA, {'inbounds': [
+                {'server_id': SERVER_ID, 'id': 1, 'clients': [row]}]}):
+            return subscription_service.warm_subscription_cache(
+                db.session.get(Server, SERVER_ID), limit=5)
+
+    def _rotate(self):
+        """What every write-through helper does: move the revision, then invalidate."""
+        bump_server_revision(SERVER_ID)
+        subscription_cache.invalidate_server(SERVER_ID)
+
+    def test_a_rotation_during_the_render_is_not_re_warmed_with_the_old_body(self):
+        def configs(*_args, **_kwargs):
+            self._rotate()
+            return ['vless://old']
+
+        subscription_service.fetch_authoritative_subscription_configs.side_effect = configs
+        with mock.patch.object(subscription_cache, 'set', wraps=subscription_cache.set) as store:
+            self.assertEqual(self._warm_one(), 0)
+        store.assert_not_called()
+
+    def test_a_rotation_between_the_check_and_the_store_drops_the_entry(self):
+        real_set = subscription_cache.set
+
+        def set_after_rotation(key, value, **kwargs):
+            self._rotate()
+            return real_set(key, value, **kwargs)
+
+        with mock.patch.object(subscription_cache, 'set', side_effect=set_after_rotation):
+            self.assertEqual(self._warm_one(), 0)
+        self.assertIsNone(subscription_cache.get(
+            subscription_cache.make_key(SERVER_ID, SUB_ID, 'fast')))
 
     def test_unknown_server_is_still_a_404_without_caching(self):
         response = self.client.get('/s/999999/whatever', headers={'User-Agent': 'v2rayng'})

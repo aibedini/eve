@@ -2035,20 +2035,22 @@ def _sync_server_snapshot(server_id: int):
             indexes.pop(int(server.id), None)
         GLOBAL_SERVER_DATA['normalized_indexes'] = indexes
 
-        # Phase 7: this reconciler is the right place to keep the public subscription
-        # responses warm, so a VPN client request is answered from the cache and never
-        # touches X-UI. Each id is only read when its entry is missing/expired and the
-        # pass is capped (`EVE_SUBSCRIPTION_PREWARM_LIMIT`), so the extra panel calls
-        # are bounded by the cache TTL. A failure here must never break the fetch.
-        try:
-            from panel.services.subscription import warm_subscription_cache
-            warm_subscription_cache(server)
-        except Exception:
-            pass
-
     memory_probe.record(probe_cycle, 'after_snapshot_commit', counts=probe_counts)
-
     stage('snapshot')
+
+    # Phase 7: this reconciler is the right place to keep the public subscription
+    # responses warm, so a VPN client request is answered from the cache and never
+    # touches X-UI. Each id is only read when its entry is missing/expired and the
+    # pass is capped (`EVE_SUBSCRIPTION_PREWARM_LIMIT`), so the extra panel calls
+    # are bounded by the cache TTL. A failure here must never break the fetch.
+    # Outside GLOBAL_REFRESH_LOCK: it reads the panel, and every cache writer waits
+    # on that lock.
+    try:
+        from panel.services.subscription import warm_subscription_cache
+        warm_subscription_cache(server)
+    except Exception:
+        pass
+    stage('subscription_warm')
     refresh_policy.sync_event('sync.server.stages', server_id=server.id,
                               source='traffic_snapshot' if delta is not None else 'rest',
                               total_ms=round((time.perf_counter() - started) * 1000, 1), **timings)
