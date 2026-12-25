@@ -1120,7 +1120,8 @@ def baseline_max_age_seconds() -> float:
     return _env_float('EVE_RENEW_BASELINE_MAX_AGE_SECONDS', 30.0, minimum=0.0)
 
 
-def record_client_fence(server_id, email, state, *, now=None, ttl=None) -> bool:
+def record_client_fence(server_id, email, state, *, before_up=None, before_down=None,
+                        now=None, ttl=None) -> bool:
     """Remember a freshly verified client state so a slower read cannot revert it.
 
     The panel's client-level endpoint reflects an EVE write immediately; its aggregate
@@ -1152,6 +1153,9 @@ def record_client_fence(server_id, email, state, *, now=None, ttl=None) -> bool:
         'verified_at': moment,
         'expires_at': moment + window,
     }
+    if before_up is not None and before_down is not None:
+        # Only a traffic reset sets these: they let the guard recognise the old usage.
+        payload.update(before_up=int(before_up), before_down=int(before_down))
     with _lock:
         _local_fences.setdefault(sid, {})[str(email)] = payload
     sync_event('sync.server.fence', server_id=sid, ttl_seconds=int(window))

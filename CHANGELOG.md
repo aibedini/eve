@@ -1,5 +1,11 @@
 ﻿# Changelog - Eve
 
+## [2.25.6] - 2026-12-26
+
+### Fixed
+
+- Old usage no longer returns to the dashboard after a traffic reset when the panel's inbound list still reports the pre-reset numbers, both after a renewal with reset and after a manual reset.
+
 ## [2.25.5] - 2026-12-26
 
 ### Fixed

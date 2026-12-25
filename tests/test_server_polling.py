@@ -1277,6 +1277,102 @@ class ClientFenceTests(OfflinePolicyTests):
         self.assertEqual(caught_up[0]['clients'][0]['totalGB'], 30 * 1024 ** 3)
         self.assertEqual(refresh_policy.client_fences(907, now=BASE + 1), {})
 
+    # -- a traffic reset: the verified counters drop, so "at or above" is not enough
+
+    GB = 1024 ** 3
+
+    def _row(self, up, total=30 * 1024 ** 3):
+        return {'email': 'r@example.invalid', 'id': 'uuid-r', 'up': up, 'down': 0,
+                'totalGB': total, 'expiryTimestamp': 1_700_000_000_000,
+                'raw_client': {'email': 'r@example.invalid', 'totalGB': total,
+                               'expiryTime': 1_700_000_000_000}}
+
+    def _patch_cache(self, sid, cached_up, **kwargs):
+        """Run the real write-through over one cached row."""
+        inbound = {'id': 1, 'server_id': sid,
+                   'clients': [self._row(cached_up)] if cached_up is not None else []}
+        with app.app_context(), \
+                mock.patch.dict(GLOBAL_SERVER_DATA, {'inbounds': [inbound],
+                                                     'normalized_server_ids': set()}), \
+                mock.patch.object(refresh_jobs, "_recompute_cached_client"), \
+                mock.patch.object(refresh_jobs, "_recompute_cached_server_stats"), \
+                mock.patch.object(refresh_jobs, "_request_targeted_cache_repair"), \
+                mock.patch.object(refresh_jobs, "publish_snapshot_to_redis", return_value=True), \
+                mock.patch("app._get_dashboard_status_thresholds", return_value={}), \
+                mock.patch("app._get_panel_ui_lang", return_value="en"):
+            refresh_jobs.patch_cached_client(sid, 'r@example.invalid', **kwargs)
+
+    def _renew_with_reset(self, sid, cached_up=20 * 1024 ** 3):
+        verified = {'email': 'r@example.invalid', 'used_up': 0, 'used_down': 0,
+                    'total_bytes': 30 * self.GB, 'expiry_time': 1_700_000_000_000}
+        self._patch_cache(sid, cached_up, up=0, down=0, verified_state=verified)
+
+    def _read(self, sid, row):
+        """One aggregate (or traffic snapshot) read passing the guard."""
+        with mock.patch.object(refresh_jobs, "_recompute_cached_client"), \
+                mock.patch("app._get_dashboard_status_thresholds", return_value={}), \
+                mock.patch("app._get_panel_ui_lang", return_value="en"):
+            refresh_jobs._apply_client_fences(sid, [{'id': 1, 'clients': [row]}])
+        return row
+
+    def _fence_of(self, sid):
+        return refresh_policy.client_fences(sid).get('r@example.invalid')
+
+    def test_old_usage_in_a_lagging_list_is_held_back_after_a_reset(self):
+        self._renew_with_reset(920)
+        row = self._read(920, self._row(20 * self.GB))
+        self.assertEqual((row['up'], row['down']), (0, 0))
+        self.assertIsNotNone(self._fence_of(920))
+
+    def test_old_usage_is_held_back_while_the_configuration_lags_too(self):
+        self._renew_with_reset(921)
+        row = self._read(921, self._row(20 * self.GB, total=10 * self.GB))
+        self.assertEqual((row['up'], row['totalGB']), (0, 30 * self.GB))
+        self.assertIsNotNone(self._fence_of(921))
+
+    def test_new_usage_after_a_reset_is_shown_and_releases_the_fence(self):
+        self._renew_with_reset(922)
+        row = self._read(922, self._row(self.GB))
+        self.assertEqual(row['up'], self.GB)
+        self.assertIsNone(self._fence_of(922))
+
+    def test_a_tiny_old_usage_does_not_pin_an_agreeing_read(self):
+        self._renew_with_reset(923, cached_up=1)
+        self._read(923, self._row(0))
+        self.assertIsNone(self._fence_of(923))
+
+    def test_a_manual_reset_is_protected(self):
+        self._patch_cache(924, 20 * self.GB, up=0, down=0)
+        fence = self._fence_of(924)
+        self.assertEqual((fence['used_up'], fence['used_down'], fence['total_bytes'],
+                          fence['expiry_time'], fence['before_up'], fence['before_down']),
+                         (0, 0, None, None, 20 * self.GB, 0))
+        self.assertEqual(self._read(924, self._row(20 * self.GB))['up'], 0)
+
+    def test_other_unverified_writes_record_no_fence(self):
+        self._patch_cache(925, 20 * self.GB, enable=False)
+        self._patch_cache(925, 0, up=0, down=0)          # nothing was reset
+        self._patch_cache(925, None, up=0, down=0)       # no cached row to compare
+        self._patch_cache(925, 20 * self.GB, up=5, down=0)
+        self.assertIsNone(self._fence_of(925))
+
+    def test_a_fence_without_before_values_behaves_as_before(self):
+        refresh_policy.record_client_fence(
+            926, 'r@example.invalid',
+            {'used_up': 0, 'used_down': 0, 'total_bytes': 30 * self.GB,
+             'expiry_time': 1_700_000_000_000})
+        self.assertNotIn('before_up', self._fence_of(926))
+        self.assertEqual(self._read(926, self._row(20 * self.GB))['up'], 20 * self.GB)
+        self.assertIsNone(self._fence_of(926))
+
+    def test_an_expired_reset_fence_releases_the_row(self):
+        refresh_policy.record_client_fence(
+            927, 'r@example.invalid', {'used_up': 0, 'used_down': 0},
+            before_up=20 * self.GB, before_down=0, now=BASE)
+        row = self._row(20 * self.GB)
+        refresh_jobs._apply_client_fences(927, [{'id': 1, 'clients': [row]}], now=BASE + 31)
+        self.assertEqual(row['up'], 20 * self.GB)
+
     def test_a_local_fence_expires_on_its_own(self):
         refresh_policy.record_client_fence(905, "a@example.invalid",
                                            {"used_up": 1}, now=BASE, ttl=30)
