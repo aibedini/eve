@@ -1704,7 +1704,7 @@
 
             <div class="form-actions">
                 <button class="btn btn-secondary" data-onclick="closeAnnouncementModal()">{{ _('Cancel') }}</button>
-                <button class="btn btn-primary" data-onclick="saveAnnouncement()">{{ _('Save') }}</button>
+                <button class="btn btn-primary" data-onclick="saveAnnouncement(this)">{{ _('Save') }}</button>
             </div>
         </div>
     </div>
@@ -2278,7 +2278,11 @@
 
     // Announcements Logic
     let announcements = [];
-    let announcementRefreshTimer = null;
+    let annLoadSeq = 0;         // newest list request started
+    let annShownSeq = 0;        // newest list response applied (or made obsolete)
+    let annLoadsInFlight = 0;
+    let annFormSession = 0;     // changes whenever the announcement form is opened or closed
+    const annDeleting = new Set();
     const ANNOUNCEMENT_VARIABLES = [
         ['email', _t('Email / account')], ['account_name', _t('Account name')], ['remaining_time', _t('Remaining time')],
         ['remaining_volume', _t('Remaining volume')], ['dashboard_link', _t('Dashboard link')],
@@ -2465,10 +2469,8 @@
     }
 
     // Announcement Targets (reseller-style selector)
-    let annAllServers = [];
-    let annServerInbounds = {};
-    let annServersLoaded = false;
-    let annInboundsLoaded = false;
+    let annTargets = null;      // servers with their inbounds, once loaded on this page
+    let annTargetsRequest = null;
 
     function escapeHtml(s) {
         return String(s || '')
@@ -2492,24 +2494,43 @@
         }
     }
 
-    async function loadAnnouncements() {
+    async function ann_fetchJson(url) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 20000);
         try {
-            const response = await fetch('/api/announcements', { cache: 'no-store' });
+            const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            const _annData = await response.json();
-            announcements = Array.isArray(_annData) ? _annData : (_annData.announcements || []);
-            renderAnnouncements();
-            if (!announcementRefreshTimer) {
-                announcementRefreshTimer = window.setInterval(() => {
-                    if (document.getElementById('tab-announcements')?.classList.contains('active')) {
-                        loadAnnouncements();
-                    }
-                }, 5000);
-            }
-        } catch (e) {
-            showToast(_t('Error loading announcements'), 'error');
+            return await response.json();
+        } finally {
+            clearTimeout(timer);
         }
     }
+
+    async function loadAnnouncements({ background = false } = {}) {
+        const seq = ++annLoadSeq;
+        annLoadsInFlight++;
+        try {
+            const data = await ann_fetchJson('/api/announcements');
+            if (seq <= annShownSeq) return;
+            annShownSeq = seq;
+            announcements = Array.isArray(data) ? data : (data.announcements || []);
+            renderAnnouncements();
+        } catch (e) {
+            if (!background && seq === annLoadSeq) showToast(_t('Error loading announcements'), 'error');
+        } finally {
+            annLoadsInFlight--;
+        }
+    }
+
+    function ann_pollAnnouncements() {
+        if (annLoadsInFlight || document.hidden) return;
+        if (!document.getElementById('tab-announcements')?.classList.contains('active')) return;
+        if (!document.getElementById('announcement-modal').classList.contains('hidden')) return;
+        if (!announcements.some(a => ['queued', 'sending'].includes(a.status))) return;
+        loadAnnouncements({ background: true });
+    }
+
+    window.setInterval(ann_pollAnnouncements, 5000);
 
     function renderAnnouncements() {
         const container = document.getElementById('announcements-container');
@@ -2573,7 +2594,7 @@
                         ${(a.status === 'cancelled' || (!isSubscription && channel !== 'sms' && a.status !== 'draft')) ? '' : `<button class="action-btn" data-onclick="openEditAnnouncementModal(${a.id})" title="${_t('Edit')}">
                             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                         </button>`}
-                        <button class="action-btn danger" data-onclick="deleteAnnouncement(${a.id})" title="${_t('Delete')}">
+                        <button class="action-btn danger" data-onclick="deleteAnnouncement(${a.id})" title="${_t('Delete')}" ${annDeleting.has(a.id) ? 'disabled' : ''}>
                             <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                         </button>
                     </div>
@@ -2591,54 +2612,59 @@
         }
     }
 
-    async function ann_loadServers() {
-        try {
-            const response = await fetch('/api/servers', { cache: 'no-store' });
-            const _srv = await response.json();
-            annAllServers = Array.isArray(_srv) ? _srv : (_srv.servers || []);
-            annServersLoaded = true;
-            ann_renderServerList();
-        } catch (e) {
-            console.error('Error loading servers:', e);
-        }
+    // Painting only reads #announcement-targets; only the user's toggles write it.
+    function ann_showTargets() {
+        ann_renderServerList();
+        ann_loadTargets();
     }
 
-    async function ann_loadInbounds() {
-        try {
-            const response = await fetch('/api/refresh?mode=cache&enqueue=0', { cache: 'no-store' });
-            const data = await response.json();
-            const inbs = (data && Array.isArray(data.inbounds)) ? data.inbounds : [];
-            annServerInbounds = inbs.reduce((acc, inbound) => {
-                const sid = inbound.server_id;
-                if (!acc[sid]) acc[sid] = [];
-                acc[sid].push(inbound);
-                return acc;
-            }, {});
-            annInboundsLoaded = true;
-            // Always re-render so the server list + selection sync reflect the
-            // final inbound set (even if some servers returned none).
-            ann_renderServerList();
-        } catch (e) {
-            console.error('Error loading inbounds:', e);
-        }
+    function ann_loadTargets() {
+        annTargetsRequest ??= (async () => {
+            try {
+                const data = await ann_fetchJson('/api/announcements/targets');
+                if (!data.success) throw new Error(data.error);
+                // Re-rendering closes accordions, so only do it when something changed.
+                if (JSON.stringify(data.servers) !== JSON.stringify(annTargets)) {
+                    annTargets = data.servers;
+                    ann_renderServerList();
+                }
+            } catch (e) {
+                console.error('Error loading announcement targets:', e);
+                if (!annTargets) {
+                    document.getElementById('announcement-server-list').innerHTML = `
+                        <div class="inbound-empty">
+                            <p>${_t('Could not load servers')}</p>
+                            <button type="button" class="btn btn-secondary" data-onclick="ann_showTargets()">${_t('Retry')}</button>
+                        </div>`;
+                }
+            } finally {
+                annTargetsRequest = null;
+            }
+        })();
+        return annTargetsRequest;
     }
 
     function ann_renderServerList() {
         const list = document.getElementById('announcement-server-list');
         if (!list) return;
-        if (!annServersLoaded) {
+        const allCheckbox = document.getElementById('announcement-targets-all');
+        allCheckbox.disabled = !annTargets;
+        if (!annTargets) {
+            allCheckbox.checked = false;
+            allCheckbox.indeterminate = false;
+            document.getElementById('announcement-global-counter').innerText = '0 / 0';
             list.innerHTML = '<div class="inbound-empty">' + _t('Loading servers...') + '</div>';
             return;
         }
 
-        list.innerHTML = (annAllServers || []).map((s, idx) => {
+        list.innerHTML = annTargets.map((s, idx) => {
             const statusClass = s.enabled ? '' : 'disabled';
-            const inbounds = annServerInbounds[s.id] || [];
+            const inbounds = s.inbounds;
 
             const inboundItems = inbounds.length > 0 ? inbounds.map(inb => {
                 return `
                     <label class="inbound-item checkbox-label">
-                        <input type="checkbox" class="ann-inbound-checkbox" data-server="${s.id}" value="${inb.id}" data-onchange="ann_updateCounts(${s.id})">
+                        <input type="checkbox" class="ann-inbound-checkbox" data-server="${s.id}" value="${inb.id}" data-onchange="ann_onSelectionChange(${s.id})">
                         <span class="checkmark"></span>
                         <div class="inbound-details">
                             <span class="inbound-name">${escapeHtml(inb.remark || 'Inbound')}</span>
@@ -2672,7 +2698,7 @@
                     <div class="inbound-list" id="ann-inbound-list-${s.id}">
                         <div class="inbound-list-header">
                             <label class="checkbox-label">
-                                <input type="checkbox" class="ann-inbound-select-all" data-server="${s.id}" data-onchange="ann_toggleAllInboundsInServer(${s.id}, this)">
+                                <input type="checkbox" class="ann-inbound-select-all" data-server="${s.id}" data-onchange="ann_toggleServerInbounds(${s.id}, this)">
                                 <span class="checkmark"></span>
                             </label>
                             <div class="inbound-header-text">
@@ -2686,8 +2712,7 @@
             `;
         }).join('');
 
-        ann_syncSelectionsToUi();
-        (annAllServers || []).forEach(s => ann_updateCounts(s.id));
+        ann_paintSelection();
     }
 
     function ann_normalizeAllowedInput(raw) {
@@ -2748,100 +2773,73 @@
         }));
     }
 
-    function ann_stringifyAllowedForInput(value) {
-        if (value === '*') return '*';
-        try {
-            return JSON.stringify(value || []);
-        } catch (e) {
-            return '[]';
-        }
+    // Map of server id to '*' or a list of inbound ids.
+    function ann_targetRules(raw, serverIds) {
+        const value = ann_normalizeAllowedInput((raw || '').trim());
+        return new Map(value === '*'
+            ? serverIds.map(id => [id, '*'])
+            : value.map(rule => [rule.server_id, rule.inbounds]));
     }
 
-    function ann_resetSelections(selectAll = false) {
-        const all = document.getElementById('announcement-targets-all');
-        if (all) {
-            all.checked = selectAll;
-            all.indeterminate = false;
-        }
-        document.querySelectorAll('.ann-server-checkbox').forEach(cb => {
-            cb.checked = selectAll;
-            cb.indeterminate = false;
+    // Only the touched server changes (`rule` null clears it); every other saved rule is kept as it was.
+    function ann_targetsAfterToggle(raw, serverIds, serverId, rule) {
+        const rules = ann_targetRules(raw, serverIds);
+        if (rule === null) rules.delete(serverId);
+        else rules.set(serverId, rule);
+        if (serverIds.length && serverIds.every(id => rules.get(id) === '*')) return '*';
+        return JSON.stringify(Array.from(rules, ([server_id, inbounds]) => ({ server_id, inbounds })));
+    }
+
+    function ann_serverCard(serverId) {
+        return document.querySelector(`.server-accordion[data-server-id="${serverId}"]`);
+    }
+
+    function ann_paintSelection() {
+        if (!annTargets) return;
+        const rules = ann_targetRules(
+            document.getElementById('announcement-targets').value, annTargets.map(s => s.id));
+        annTargets.forEach(s => {
+            const card = ann_serverCard(s.id);
+            if (!card) return;
+            const rule = rules.get(s.id);
+            const all = rule === '*' || rule?.length === 0;
+            card.querySelector('.ann-server-checkbox').checked = rule !== undefined;
+            card.querySelectorAll('.ann-inbound-checkbox').forEach(cb => {
+                cb.checked = all || !!rule?.includes(Number(cb.value));
+            });
+            ann_updateCounts(s.id);
         });
-        document.querySelectorAll('.ann-inbound-checkbox').forEach(cb => {
-            cb.checked = selectAll;
-        });
-        document.querySelectorAll('.ann-inbound-select-all').forEach(cb => {
-            cb.checked = selectAll;
-            cb.indeterminate = false;
-        });
-        (annAllServers || []).forEach(s => ann_updateCounts(s.id));
         ann_updateGlobalSelectionState();
     }
 
-    function ann_applyAllowedServers(rawAllowed) {
-        const allowed = ann_normalizeAllowedInput(rawAllowed);
-        ann_resetSelections(false);
-
-        if (allowed === '*') {
-            ann_resetSelections(true);
-            return;
-        }
-
-        (allowed || []).forEach(rule => {
-            const serverId = rule.server_id;
-            const inbounds = rule.inbounds;
-            const container = document.querySelector(`.server-accordion[data-server-id="${serverId}"]`);
-            if (!container) return;
-
-            const inboundCheckboxes = container.querySelectorAll('.ann-inbound-checkbox');
-            if (inbounds === '*' || (Array.isArray(inbounds) && inbounds.length === 0)) {
-                inboundCheckboxes.forEach(cb => cb.checked = true);
-            } else {
-                const inboundSet = new Set((inbounds || []).map(v => parseInt(v)).filter(v => !isNaN(v)));
-                inboundCheckboxes.forEach(cb => {
-                    const inbId = parseInt(cb.value);
-                    if (!isNaN(inbId) && inboundSet.has(inbId)) {
-                        cb.checked = true;
-                    }
-                });
-            }
-            ann_updateCounts(serverId);
-        });
-
-        (annAllServers || []).forEach(s => ann_updateCounts(s.id));
+    function ann_onSelectionChange(serverId) {
+        const card = ann_serverCard(serverId);
+        if (!card) return;
+        const total = card.querySelectorAll('.ann-inbound-checkbox').length;
+        const ids = Array.from(card.querySelectorAll('.ann-inbound-checkbox:checked'), cb => Number(cb.value));
+        const selected = total ? ids.length > 0 : card.querySelector('.ann-server-checkbox').checked;
+        const hidden = document.getElementById('announcement-targets');
+        hidden.value = ann_targetsAfterToggle(
+            hidden.value, annTargets.map(s => s.id), serverId,
+            selected ? (ids.length === total ? '*' : ids) : null);
+        ann_updateCounts(serverId);
         ann_updateGlobalSelectionState();
-    }
-
-    function ann_syncSelectionsToUi() {
-        const raw = (document.getElementById('announcement-targets')?.value || '').trim();
-        const normalized = ann_normalizeAllowedInput(raw);
-        ann_applyAllowedServers(normalized);
     }
 
     function ann_toggleServerAccordion(event, serverId) {
-        const accordion = document.querySelector(`.server-accordion[data-server-id="${serverId}"]`);
-        if (!accordion) return;
-        accordion.classList.toggle('open');
-    }
-
-    function ann_toggleAllInboundsInServer(serverId, sourceCheckbox) {
-        const container = document.querySelector(`.server-accordion[data-server-id="${serverId}"]`);
-        if (!container) return;
-        const checkboxes = container.querySelectorAll('.ann-inbound-checkbox');
-        checkboxes.forEach(cb => cb.checked = sourceCheckbox.checked);
-        ann_updateCounts(serverId);
+        ann_serverCard(serverId)?.classList.toggle('open');
     }
 
     function ann_toggleServerInbounds(serverId, sourceCheckbox) {
-        const container = document.querySelector(`.server-accordion[data-server-id="${serverId}"]`);
-        if (!container) return;
-        const selectAllInbound = container.querySelector('.ann-inbound-select-all');
-        if (selectAllInbound) selectAllInbound.checked = sourceCheckbox.checked;
-        ann_toggleAllInboundsInServer(serverId, sourceCheckbox);
+        ann_serverCard(serverId)?.querySelectorAll('.ann-server-checkbox, .ann-inbound-checkbox').forEach(cb => {
+            cb.checked = sourceCheckbox.checked;
+            cb.indeterminate = false;
+        });
+        ann_onSelectionChange(serverId);
     }
 
     function ann_updateCounts(serverId) {
-        const container = document.querySelector(`.server-accordion[data-server-id="${serverId}"]`);
+        const container = ann_serverCard(serverId);
         if (!container) return;
 
         const checkboxes = container.querySelectorAll('.ann-inbound-checkbox');
@@ -2852,98 +2850,35 @@
 
         const selectAllInbound = container.querySelector('.ann-inbound-select-all');
         const serverMainCheckbox = container.querySelector('.ann-server-checkbox');
+        // A server without inbounds is selected or not by its own checkbox.
+        const all = checkboxes.length ? checked.length === checkboxes.length : serverMainCheckbox.checked;
+        const some = !all && checked.length > 0;
 
-        if (checked.length === 0) {
-            if (selectAllInbound) {
-                selectAllInbound.checked = false;
-                selectAllInbound.indeterminate = false;
-            }
-            if (serverMainCheckbox) {
-                serverMainCheckbox.checked = false;
-                serverMainCheckbox.indeterminate = false;
-            }
-        } else if (checked.length === checkboxes.length && checkboxes.length > 0) {
-            if (selectAllInbound) {
-                selectAllInbound.checked = true;
-                selectAllInbound.indeterminate = false;
-            }
-            if (serverMainCheckbox) {
-                serverMainCheckbox.checked = true;
-                serverMainCheckbox.indeterminate = false;
-            }
-        } else {
-            if (selectAllInbound) {
-                selectAllInbound.checked = false;
-                selectAllInbound.indeterminate = true;
-            }
-            if (serverMainCheckbox) {
-                serverMainCheckbox.checked = false;
-                serverMainCheckbox.indeterminate = true;
-            }
-        }
-
-        ann_updateGlobalSelectionState();
+        [selectAllInbound, serverMainCheckbox].forEach(cb => {
+            cb.checked = all;
+            cb.indeterminate = some;
+        });
     }
 
     function ann_toggleAllServers(sourceCheckbox) {
-        const allServerChecks = document.querySelectorAll('.ann-server-checkbox');
-        allServerChecks.forEach(cb => {
-            cb.checked = sourceCheckbox.checked;
-            const serverId = cb.dataset.server;
-            ann_toggleServerInbounds(serverId, cb);
-        });
+        document.getElementById('announcement-targets').value = sourceCheckbox.checked ? '*' : '[]';
+        ann_paintSelection();
     }
 
     function ann_updateGlobalSelectionState() {
-        const serverCheckboxes = document.querySelectorAll('.ann-server-checkbox');
-        const checkedServers = Array.from(serverCheckboxes).filter(cb => cb.checked);
-        const indeterminateServers = Array.from(serverCheckboxes).filter(cb => cb.indeterminate);
+        const serverCheckboxes = Array.from(document.querySelectorAll('.ann-server-checkbox'));
+        const checked = serverCheckboxes.filter(cb => cb.checked).length;
+        const partial = serverCheckboxes.some(cb => cb.indeterminate);
+        const all = serverCheckboxes.length > 0 && checked === serverCheckboxes.length;
 
+        document.getElementById('announcement-global-counter').innerText = `${checked} / ${serverCheckboxes.length}`;
         const allCheckbox = document.getElementById('announcement-targets-all');
-        const globalCounter = document.getElementById('announcement-global-counter');
-
-        if (globalCounter) {
-            globalCounter.innerText = `${checkedServers.length} / ${serverCheckboxes.length}`;
-        }
-
-        const payload = [];
-        serverCheckboxes.forEach(cb => {
-            const serverId = parseInt(cb.dataset.server);
-            const container = document.querySelector(`.server-accordion[data-server-id="${serverId}"]`);
-            if (!container) return;
-            const inboundCheckboxes = container.querySelectorAll('.ann-inbound-checkbox');
-            const checkedInbounds = container.querySelectorAll('.ann-inbound-checkbox:checked');
-            if (checkedInbounds.length === 0) return;
-
-            if (inboundCheckboxes.length > 0 && checkedInbounds.length === inboundCheckboxes.length) {
-                payload.push({ server_id: serverId, inbounds: '*' });
-            } else {
-                const ids = Array.from(checkedInbounds)
-                    .map(inb => parseInt(inb.value))
-                    .filter(v => !isNaN(v));
-                if (ids.length > 0) {
-                    payload.push({ server_id: serverId, inbounds: Array.from(new Set(ids)) });
-                }
-            }
-        });
-
-        const allFullySelected = payload.length === serverCheckboxes.length && payload.length > 0 && payload.every(p => p.inbounds === '*');
-
-        if (checkedServers.length === serverCheckboxes.length && serverCheckboxes.length > 0 && indeterminateServers.length === 0) {
-            allCheckbox.checked = true;
-            allCheckbox.indeterminate = false;
-        } else {
-            allCheckbox.checked = false;
-            allCheckbox.indeterminate = (checkedServers.length > 0 || indeterminateServers.length > 0);
-        }
-
-        const hidden = document.getElementById('announcement-targets');
-        if (hidden) {
-            hidden.value = allFullySelected ? '*' : ann_stringifyAllowedForInput(payload);
-        }
+        allCheckbox.checked = all;
+        allCheckbox.indeterminate = !all && (checked > 0 || partial);
     }
 
     function closeAnnouncementModal() {
+        annFormSession++;
         document.getElementById('announcement-modal').classList.add('hidden');
     }
 
@@ -3127,6 +3062,7 @@
         const countButton = document.getElementById('announcement-count-recipients');
         if (countButton) countButton.disabled = true;
         annRenderRecipientPreviewLoading();
+        const formSession = annFormSession;
         try {
             const response = await fetch('/api/announcements/preview', {
                 method:'POST', headers:{'Content-Type':'application/json'},
@@ -3137,8 +3073,9 @@
             });
             const data = await response.json();
             if (!data.success) throw new Error(data.error || 'Preview failed');
-            annRenderRecipientPreview(data);
+            if (formSession === annFormSession) annRenderRecipientPreview(data);
         } catch (error) {
+            if (formSession !== annFormSession) return;
             annRenderRecipientPreviewError(error.message);
             showToast(error.message, 'error');
         } finally {
@@ -3231,7 +3168,14 @@
         return buttons;
     }
 
-    async function openAddAnnouncementModal() {
+    function ann_openModal() {
+        annFormSession++;
+        initAnnouncementShamsiPicker();
+        document.getElementById('announcement-modal').classList.remove('hidden');
+        ann_showTargets();
+    }
+
+    function openAddAnnouncementModal() {
         document.getElementById('announcement-id').value = '';
         document.getElementById('announcement-modal-title').textContent = _t('Add Announcement');
         document.getElementById('announcement-channel').value = 'subscription';
@@ -3258,17 +3202,11 @@
         const hidden = document.getElementById('announcement-targets');
         if (hidden) hidden.value = '*';
 
-        // Ensure selector is loaded
-        await ann_loadServers();
-        await ann_loadInbounds();
-        ann_applyAllowedServers('*');
         annOnChannelChange();
-        initAnnouncementShamsiPicker();
-
-        document.getElementById('announcement-modal').classList.remove('hidden');
+        ann_openModal();
     }
 
-    async function openEditAnnouncementModal(id) {
+    function openEditAnnouncementModal(id) {
         const a = (announcements || []).find(x => x.id === id);
         if (!a) return;
 
@@ -3304,16 +3242,11 @@
         const hidden = document.getElementById('announcement-targets');
         const _targetsVal = (a.targets || (a.all_servers ? '*' : '[]'));
         if (hidden) hidden.value = _targetsVal;
-        await ann_loadServers();
-        await ann_loadInbounds();
-        ann_syncSelectionsToUi();
         annOnChannelChange();
         if (channel !== 'subscription' && a.recipient_estimate) {
             annRenderRecipientPreview(a.recipient_estimate);
         }
-        initAnnouncementShamsiPicker();
-
-        document.getElementById('announcement-modal').classList.remove('hidden');
+        ann_openModal();
     }
 
     // ── Announcement Quill WYSIWYG editor ──────────────────────────────────
@@ -3478,7 +3411,7 @@
         return (document.getElementById('announcement-message').value || '').trim();
     }
 
-    async function saveAnnouncement() {
+    async function saveAnnouncement(button) {
         const id = (document.getElementById('announcement-id').value || '').trim();
         const channel = document.getElementById('announcement-channel')?.value || 'subscription';
         const isSubscription = channel === 'subscription';
@@ -3535,6 +3468,8 @@
             audience_statuses: isSubscription ? Object.keys(ANNOUNCEMENT_STATUS_LABELS) : annCheckedValues('announcement-status-filters'),
         };
 
+        const formSession = annFormSession;
+        button.disabled = true;
         try {
             const url = id ? `/api/announcements/${id}` : '/api/announcements';
             const method = id ? 'PUT' : 'POST';
@@ -3546,29 +3481,39 @@
             const result = await resp.json();
             if (result.success) {
                 showToast(id ? 'Announcement updated' : 'Announcement created');
-                closeAnnouncementModal();
+                if (formSession === annFormSession) closeAnnouncementModal();
                 loadAnnouncements();
             } else {
                 showToast(_t('Error:') + (result.error || 'Unknown'), 'error');
             }
         } catch (e) {
             showToast(_t('Error:') + (e.message || _t('Connection failed')), 'error');
+        } finally {
+            button.disabled = false;
         }
     }
 
     async function deleteAnnouncement(id) {
+        if (annDeleting.has(id)) return;
         if (!confirm(_t('Are you sure you want to delete this announcement?'))) return;
+        annDeleting.add(id);
+        renderAnnouncements();
         try {
             const resp = await fetch(`/api/announcements/${id}`, { method: 'DELETE' });
             const result = await resp.json();
             if (result.success) {
                 showToast(_t('Announcement deleted'));
+                announcements = announcements.filter(a => a.id !== id);
+                annShownSeq = annLoadSeq;   // requests already in flight still list the card
                 loadAnnouncements();
             } else {
                 showToast(_t('Error:') + (result.error || 'Unknown'), 'error');
             }
         } catch (e) {
             showToast(_t('Error deleting announcement'), 'error');
+        } finally {
+            annDeleting.delete(id);
+            renderAnnouncements();
         }
     }
 

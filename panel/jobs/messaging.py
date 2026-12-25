@@ -1408,18 +1408,11 @@ def _estimate_sms_campaign_duration(
     }
 
 
-def _announcement_campaign_eta(announcement):
+def _announcement_campaign_eta(announcement, remaining_segments, sms_cfg):
     if announcement.channel != 'sms' or announcement.status == 'draft':
         return None
     remaining_count = max(0, int(announcement.total_count or 0) - int(announcement.sent_count or 0)
                           - int(announcement.failed_count or 0) - int(announcement.skipped_count or 0))
-    remaining_segments = int(db.session.query(
-        db.func.coalesce(db.func.sum(AnnouncementDelivery.segment_count), 0)
-    ).filter(
-        AnnouncementDelivery.announcement_id == announcement.id,
-        AnnouncementDelivery.status.in_(('pending', 'retry')),
-    ).scalar() or 0)
-    sms_cfg = _get_sms_runtime_settings()
     ann_daily_limit = int(sms_cfg.get('announcement_daily_limit') or 500)
     estimate = _estimate_sms_campaign_duration(
         remaining_count, remaining_segments, announcement.delivery_mode,

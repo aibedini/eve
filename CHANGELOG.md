@@ -1,18 +1,6 @@
 ﻿# Changelog - Eve
 
-## [2.24.19] - 2026-12-23
-
-### Security
-
-- Updated Pillow to 13.0.0, Brotli to 1.2.1 and certifi to 2026.11.20. Pillow 13 requires Python 3.11 or newer.
-
-## [2.24.18] - 2026-12-23
-
-### Fixed
-
-- Opening "my services" in the Telegram bot no longer fails with an error.
-
-## [2.24.17] - 2026-12-23
+## [2.25.1] - 2026-12-26
 
 ### Added
 
@@ -20,13 +8,22 @@
 
 ### Fixed
 
+- A renewal that is applied but still activating no longer shows the account as Unlimited with zero usage; the dashboard keeps the limit, expiry and usage read back from the panel.
+- Opening "my services" in the Telegram bot no longer fails with an error.
 - The partial-report marker 3x-ui 3.13 puts in active inbound tags is no longer shown as a tag.
 
-## [2.24.16] - 2026-12-23
+### Security
+
+- Updated Pillow to 13.0.0, Brotli to 1.2.1 and certifi to 2026.11.20. Pillow 13 requires Python 3.11 or newer.
+
+## [2.25.0] - 2026-12-26
 
 ### Fixed
 
-- A renewal that is applied but still activating no longer shows the account as Unlimited with zero usage; the dashboard keeps the limit, expiry and usage read back from the panel.
+- Add and Edit Announcement open at once in Subscription Page Manager. The server list loads in the background from a small endpoint instead of the full client inventory, which took 12 to 34 seconds in production and could exhaust the web worker's threads.
+- Editing an announcement no longer clears or rewrites its saved servers and inbounds unless they are changed in the form.
+- Deleting a campaign removes its deliveries in one statement, and Save and Delete cannot be sent twice.
+- The announcement list refreshes on its own only while a campaign is queued or sending, never overlaps itself, and uses a fixed number of queries.
 
 ## [2.24.2] - 2026-12-08
 

@@ -437,27 +437,70 @@ def delete_faq(faq_id):
 
 
 # Announcement APIs (Sub Manager)
+@bp.route('/api/announcements/targets', methods=['GET'])
+@permission_required('content.manage')
+def get_announcement_targets():
+    """Server and inbound names for the target selector, without any client data."""
+    from app import (  # deferred: app-level helper, avoids circular import
+        GLOBAL_SERVER_DATA, get_accessible_servers, get_reseller_access_maps,
+        is_inbound_accessible, load_snapshot_from_redis,
+    )
+    try:
+        load_snapshot_from_redis()
+    except Exception:
+        pass
+
+    user = db.session.get(Admin, session['admin_id'])
+    servers = get_accessible_servers(user) if user.role == 'reseller' else Server.query.all()
+    allowed_map, assignments = get_reseller_access_maps(user)
+    inbounds = {server.id: [] for server in servers}
+    for row in GLOBAL_SERVER_DATA.get('inbounds') or []:
+        server_id = row.get('server_id')
+        if server_id in inbounds and is_inbound_accessible(
+                server_id, row.get('id'), allowed_map, assignments):
+            inbounds[server_id].append(
+                {key: row.get(key) for key in ('id', 'remark', 'protocol', 'port')})
+
+    resp = jsonify({'success': True, 'servers': [{
+        'id': server.id, 'name': server.name, 'host': server.host,
+        'enabled': server.enabled, 'inbounds': inbounds[server.id],
+    } for server in servers]})
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
+
+
 @bp.route('/api/announcements', methods=['GET'])
 @permission_required('content.manage')
 def get_announcements():
-    from panel.jobs.messaging import _announcement_campaign_eta
+    from panel.jobs.messaging import _announcement_campaign_eta, _get_sms_runtime_settings
     items = Announcement.query.order_by(Announcement.created_at.desc()).all()
+
+    def totals_by_campaign(aggregate, *criteria):
+        return dict(db.session.query(AnnouncementDelivery.announcement_id, aggregate)
+                    .filter(*criteria)
+                    .group_by(AnnouncementDelivery.announcement_id).all())
+
+    # Deliveries held back by rate/cap limits.
+    blocked = totals_by_campaign(
+        db.func.count(AnnouncementDelivery.id),
+        AnnouncementDelivery.status.in_(('retry', 'skipped')),
+        AnnouncementDelivery.last_error.in_(
+            ('daily_limit_reached', 'hourly_limit_reached', 'pace_gated',
+             'recipient_rate_limited', 'quiet_hours', 'gateway_capacity')),
+    )
+    remaining_segments = totals_by_campaign(
+        db.func.sum(AnnouncementDelivery.segment_count),
+        AnnouncementDelivery.status.in_(('pending', 'retry')),
+    )
+    needs_eta = any(a.channel == 'sms' and a.status != 'draft' for a in items)
+    sms_cfg = _get_sms_runtime_settings() if needs_eta else None
+
     payload = []
     for announcement in items:
         item = announcement.to_dict()
-        item['eta'] = _announcement_campaign_eta(announcement)
-        # Count blocked (retry/skipped due to rate/cap limits) deliveries
-        try:
-            blocked = AnnouncementDelivery.query.filter(
-                AnnouncementDelivery.announcement_id == announcement.id,
-                AnnouncementDelivery.status.in_(('retry', 'skipped')),
-                AnnouncementDelivery.last_error.in_(
-                    ('daily_limit_reached', 'hourly_limit_reached', 'pace_gated',
-                     'recipient_rate_limited', 'quiet_hours', 'gateway_capacity')),
-            ).count()
-            item['blocked_count'] = blocked
-        except Exception:
-            item['blocked_count'] = 0
+        item['eta'] = _announcement_campaign_eta(
+            announcement, int(remaining_segments.get(announcement.id) or 0), sms_cfg)
+        item['blocked_count'] = blocked.get(announcement.id, 0)
         payload.append(item)
     resp = jsonify(payload)
     resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
@@ -1071,6 +1114,8 @@ def delete_announcement(announcement_id):
         return jsonify({'success': False, 'error': 'Pause or cancel the campaign before deleting it'}), 409
 
     try:
+        # One statement instead of the ORM cascade, which deletes campaign rows one by one.
+        AnnouncementDelivery.query.filter_by(announcement_id=ann.id).delete()
         db.session.delete(ann)
         db.session.commit()
         return jsonify({'success': True})

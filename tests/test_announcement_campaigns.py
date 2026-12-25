@@ -5,6 +5,8 @@ import unittest
 from datetime import datetime, timedelta
 from unittest import mock
 
+from sqlalchemy import event
+
 _DB_FILE = tempfile.NamedTemporaryFile(suffix='.db', delete=False)
 _DB_FILE.close()
 os.environ['DATABASE_URL'] = f"sqlite:///{_DB_FILE.name.replace(os.sep, '/')}"
@@ -13,7 +15,7 @@ os.environ['DISABLE_BACKGROUND_THREADS'] = '1'
 os.environ['EVE_SKIP_IMPORT_MIGRATIONS'] = '1'
 
 from app import (  # noqa: E402
-    Admin, Announcement, AnnouncementDelivery, ClientOwnership, Server, SmsSendLog,
+    Admin, AdminPermission, Announcement, AnnouncementDelivery, ClientOwnership, Server, SmsSendLog,
     app, db,
 )
 from panel.core.redis_client import GLOBAL_SERVER_DATA  # noqa: E402
@@ -73,6 +75,7 @@ class AnnouncementCampaignTests(unittest.TestCase):
         SmsSendLog.query.delete()
         ClientOwnership.query.delete()
         Server.query.delete()
+        AdminPermission.query.delete()
         Admin.query.delete()
         db.session.commit()
 
@@ -595,6 +598,140 @@ class AnnouncementCampaignTests(unittest.TestCase):
             self.assertEqual(0, _run_announcement_campaign_batch(batch_size=25))
         db.session.refresh(row)
         self.assertEqual('queued', row.status)
+
+
+    def _client(self, admin=None):
+        admin = admin or self.admin
+        client = app.test_client()
+        with client.session_transaction() as session_data:
+            session_data['admin_id'] = admin.id
+            session_data['admin_username'] = admin.username
+            session_data['role'] = admin.role
+            session_data['is_superadmin'] = admin.is_superadmin
+        return client
+
+    def _reseller(self, **kwargs):
+        reseller = Admin(username='campaign-reseller', role='reseller', enabled=True, **kwargs)
+        reseller.set_password('StrongPassword123!')
+        db.session.add(reseller)
+        db.session.commit()
+        return reseller
+
+    def _campaign(self, delivery_statuses=(), **kwargs):
+        now = datetime.utcnow()
+        values = {'message': 'hello', 'channel': 'sms', 'status': 'paused',
+                  'start_at': now, 'end_at': now + timedelta(days=1), **kwargs}
+        announcement = Announcement(**values)
+        db.session.add(announcement)
+        db.session.flush()
+        for index, (status, error, segments) in enumerate(delivery_statuses):
+            db.session.add(AnnouncementDelivery(
+                announcement_id=announcement.id, recipient_key=f'key-{index}',
+                recipient=f'+98912000{index:04d}', status=status, last_error=error,
+                segment_count=segments))
+        db.session.commit()
+        return announcement
+
+    @mock.patch('panel.adapters.xui.fetch_inbounds')
+    @mock.patch('app.enqueue_refresh_job')
+    @mock.patch('app.load_snapshot_from_redis')
+    def test_targets_lists_servers_and_inbounds_without_clients_or_panel_calls(
+            self, load_snapshot, enqueue, fetch_panel):
+        GLOBAL_SERVER_DATA['inbounds'][0].update(remark='Main', protocol='vless', port=443)
+        response = self._client().get('/api/announcements/targets')
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual('no-store', response.headers['Cache-Control'])
+        self.assertEqual({'success': True, 'servers': [{
+            'id': self.server.id, 'name': 'Campaign server', 'host': 'https://campaign.test',
+            'enabled': True,
+            'inbounds': [{'id': 11, 'remark': 'Main', 'protocol': 'vless', 'port': 443}],
+        }]}, response.get_json())
+        load_snapshot.assert_called_once_with()
+        enqueue.assert_not_called()
+        fetch_panel.assert_not_called()
+
+    def test_targets_requires_content_permission(self):
+        response = self._client(self._reseller()).get('/api/announcements/targets')
+        self.assertEqual(403, response.status_code)
+
+    @mock.patch('app.load_snapshot_from_redis')
+    def test_targets_follows_reseller_server_and_inbound_access(self, load_snapshot):
+        hidden_server = Server(name='Other', host='https://other.test', username='u', password='p')
+        db.session.add(hidden_server)
+        db.session.commit()
+        reseller = self._reseller(allowed_servers=json.dumps(
+            [{'server_id': self.server.id, 'inbounds': [11]}]))
+        db.session.add(AdminPermission(
+            admin_id=reseller.id, permission='content.manage', allowed=True))
+        db.session.commit()
+        GLOBAL_SERVER_DATA['inbounds'] += [
+            {'id': 12, 'server_id': self.server.id, 'clients': []},
+            {'id': 21, 'server_id': hidden_server.id, 'clients': []},
+        ]
+
+        servers = self._client(reseller).get('/api/announcements/targets').get_json()['servers']
+
+        self.assertEqual([self.server.id], [server['id'] for server in servers])
+        self.assertEqual([11], [inbound['id'] for inbound in servers[0]['inbounds']])
+
+    def _list_with_query_count(self):
+        client = self._client()   # read the admin id before the session is dropped
+        statements = []
+
+        def record(*args):
+            statements.append(args[2])
+
+        db.session.remove()
+        event.listen(db.engine, 'before_cursor_execute', record)
+        try:
+            response = client.get('/api/announcements')
+        finally:
+            event.remove(db.engine, 'before_cursor_execute', record)
+        self.assertEqual(200, response.status_code)
+        return {item['id']: item for item in response.get_json()}, len(statements)
+
+    def test_list_counts_per_campaign_with_a_fixed_number_of_queries(self):
+        first = self._campaign([
+            ('retry', 'quiet_hours', 2), ('skipped', 'daily_limit_reached', 5),
+            ('retry', 'gateway timeout', 3), ('pending', None, 4), ('sent', 'quiet_hours', 7),
+        ], total_count=5, sent_count=1).id
+        draft = self._campaign([('pending', None, 1)], status='draft').id
+        items, baseline = self._list_with_query_count()
+
+        self.assertEqual(2, items[first]['blocked_count'])
+        self.assertEqual(9, items[first]['eta']['remaining_segments'])
+        self.assertEqual(0, items[draft]['blocked_count'])
+        self.assertIsNone(items[draft]['eta'])
+
+        added = [self._campaign([('retry', 'pace_gated', 1)], total_count=1).id for _ in range(4)]
+        items, count = self._list_with_query_count()
+
+        self.assertEqual([1] * 4, [items[pk]['blocked_count'] for pk in added])
+        self.assertEqual([1] * 4, [items[pk]['eta']['remaining_segments'] for pk in added])
+        self.assertEqual(baseline, count)
+
+    def test_delete_removes_only_that_campaigns_deliveries_in_one_statement(self):
+        rows = [('sent', None, 1)] * 3
+        doomed, kept = self._campaign(rows).id, self._campaign(rows).id
+        client = self._client()
+        deletes = []
+
+        def record(conn, cursor, statement, *args):
+            if statement.startswith('DELETE FROM announcement_deliveries'):
+                deletes.append(statement)
+
+        event.listen(db.engine, 'before_cursor_execute', record)
+        try:
+            response = client.delete(f'/api/announcements/{doomed}')
+        finally:
+            event.remove(db.engine, 'before_cursor_execute', record)
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(1, len(deletes))
+        self.assertIsNone(db.session.get(Announcement, doomed))
+        self.assertEqual(0, AnnouncementDelivery.query.filter_by(announcement_id=doomed).count())
+        self.assertEqual(3, AnnouncementDelivery.query.filter_by(announcement_id=kept).count())
 
 
 if __name__ == '__main__':
