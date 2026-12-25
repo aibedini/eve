@@ -1,5 +1,12 @@
 ﻿# Changelog - Eve
 
+## [2.27.0] - 2026-12-26
+
+### Fixed
+
+- On a 3x-ui v3 panel without an API token, the dashboard could show one client once per inbound until the page was reloaded. The layout now follows the panel generation the background service reports with every refresh, and a temporary "unknown" no longer changes it.
+- The v3 badge in the Add Client server list follows the same rule.
+
 ## [2.26.1] - 2026-12-26
 
 ### Added

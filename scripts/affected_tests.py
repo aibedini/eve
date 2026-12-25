@@ -161,7 +161,8 @@ MAPPING = (
          'tests.test_client_mutation_result', 'tests.test_refresh_reconcile'],
     )),
     ('panel/routes/admin.py', (
-        ['tests.test_reseller_management', 'tests.test_server_deletion'],
+        ['tests.test_reseller_management', 'tests.test_server_deletion',
+         'tests.test_get_servers_v3'],
         ['tests.test_regression_matrix'],
     )),
     ('panel/services/billing.py', (

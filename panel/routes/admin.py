@@ -533,6 +533,7 @@ def get_servers():
     from app import (  # deferred: app-level helper, avoids circular import
         GLOBAL_SERVER_DATA, get_accessible_servers,
     )
+    from panel.adapters.xui import client_api_generation
     user = db.session.get(Admin, session['admin_id'])
     if user.role == 'reseller':
         servers = get_accessible_servers(user)
@@ -562,6 +563,10 @@ def get_servers():
             'reachable': st.get('reachable'),
             'reachable_error': st.get('reachable_error')
         })
+        # Panels are mostly probed by the background process; with no evidence
+        # here, its snapshot verdict is better than reporting "not v3".
+        if client_api_generation(s) == 'unknown':
+            item['supports_v3_clients'] = st.get('client_api_generation') == 'v3'
         payload.append(item)
 
     # Never cache the server list — edits must show immediately, not a stale

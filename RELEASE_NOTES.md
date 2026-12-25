@@ -1,3 +1,20 @@
+# Eve - Xui Manager v2.27.0
+
+## [2.27.0] - 2026-12-26
+
+On a 3x-ui v3 panel without an API token, the dashboard could show the same client once per inbound until the page was reloaded. The page asked for the panel generation only once, and the web process often did not know it. The dashboard now follows the generation the background service reports with every refresh, so v3 clients stay in one card.
+
+This release also includes 2.26.1:
+
+- 3x-ui 3.13 is certified.
+- A renewal that is applied but still activating no longer shows the account as Unlimited with zero usage.
+- Opening "my services" in the Telegram bot no longer fails.
+- Pillow is updated to 13.0.0, Brotli to 1.2.1 and certifi to 2026.11.20. Pillow 13 requires Python 3.11 or newer, so dependencies must be installed when updating.
+
+No schema migration is required. Updating restarts the panel and may briefly interrupt access. Reload any page that was open during the update.
+
+Validation: the affected test modules and a local browser check passed. The browser check used test data, not a live panel.
+
 # Eve - Xui Manager v2.26.0
 
 ## [2.26.0] - 2026-12-26
