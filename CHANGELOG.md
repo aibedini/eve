@@ -5,6 +5,7 @@
 ### Fixed
 
 - A panel read that takes longer than its polling interval now earns a pause as long as itself, up to the warm interval (10 seconds), so slow reads no longer run back to back and take processor time from account operations. A change made from Eve still makes the panel due at once; an open dashboard alone does not.
+- While an account operation is running, the background service starts no new panel reads (for at most 30 seconds in a row), so renewals and other changes are not slowed down by refresh work. Reads already under way finish, and reads the operation itself asks for are not held.
 
 ## [2.28.1] - 2026-12-26
 

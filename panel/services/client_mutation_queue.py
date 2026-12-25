@@ -30,6 +30,13 @@ _PARALLELISM = 10
 WAKE_CHANNEL = 'eve:client_jobs:wake'
 _wake_listener = None
 _wake_listener_lock = threading.Lock()
+_running = 0
+_running_lock = threading.Lock()
+
+
+def mutation_running():
+    """True while this process is executing an account operation."""
+    return _running > 0
 
 
 def _now():
@@ -383,6 +390,9 @@ def _complete(job, status, result):
 
 
 def _run_job(app, job_id):
+    global _running
+    with _running_lock:
+        _running += 1
     with app.app_context():
         try:
             _execute(app, job_id)
@@ -392,6 +402,8 @@ def _run_job(app, job_id):
             _mark_interrupted(Job.query.filter_by(id=job_id, state='running'))
             db.session.commit()
         finally:
+            with _running_lock:
+                _running -= 1
             _WAKE.set()
 
 

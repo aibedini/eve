@@ -26,6 +26,7 @@ from app import GLOBAL_SERVER_DATA, Server, app, db  # noqa: E402
 from panel.core import refresh_policy  # noqa: E402
 from panel.jobs import refresh as refresh_jobs  # noqa: E402
 from panel.jobs import schedulers  # noqa: E402
+from panel.services import client_mutation_queue as queue_service  # noqa: E402
 from panel.routes import dashboard as dashboard_routes  # noqa: E402
 
 SERVER_ENV = (
@@ -1784,6 +1785,54 @@ class SlowReadPauseTests(OfflinePolicyTests):
         self.assertFalse(report['report_stale'])
         report = refresh_policy._public_sync_row(self.SID, row, now=done + 60)
         self.assertTrue(report['report_stale'])
+
+
+class OperationReadGateTests(OfflinePolicyTests):
+    """No new background reads while an account operation runs, for at most 30 s."""
+
+    def test_reads_are_held_resume_after_and_the_cap_releases_them(self):
+        clock, busy = [100.0], [False]
+        gate = schedulers._OperationReadGate(lambda: busy[0], clock=lambda: clock[0])
+        self.assertFalse(gate.held())
+        busy[0] = True
+        self.assertTrue(gate.held())
+        clock[0] += 29.9
+        self.assertTrue(gate.held())
+        clock[0] += 0.1
+        self.assertFalse(gate.held())
+        clock[0] += 60
+        self.assertFalse(gate.held(), 'capped until the running operations finish')
+        busy[0] = False
+        self.assertFalse(gate.held())
+        busy[0] = True
+        self.assertTrue(gate.held(), 'the next operation holds again')
+
+    def test_the_loop_holds_a_due_server_without_spinning_then_reads_it(self):
+        checks, waits, read_after = [], [], []
+        stop = threading.Event()
+
+        def busy():
+            checks.append(1)
+            return len(checks) <= 3
+
+        def wait(futures, timeout, stop_event):
+            if not futures:
+                waits.append(timeout)
+            return set()
+
+        def fetch(sid):
+            read_after.append(len(checks))
+            stop.set()
+            return {'server_id': sid, 'changed': False, 'block': None}
+
+        with mock.patch.object(queue_service, 'mutation_running', busy), \
+                mock.patch.object(schedulers, '_scheduler_wait', wait):
+            schedulers.run_per_server_scheduler(
+                fetch_callable=fetch, server_rows=[{'id': 7201}], stop_event=stop,
+                duration=5.0, bootstrap_rows=True)
+        self.assertEqual(read_after[:1], [4])
+        self.assertEqual(len(waits[:3]), 3)
+        self.assertGreaterEqual(min(waits[:3]), schedulers.SCHEDULER_HELD_WAIT_SECONDS)
 
 
 if __name__ == "__main__":

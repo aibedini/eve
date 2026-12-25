@@ -443,3 +443,27 @@ class ClientMutationQueueTests(unittest.TestCase):
                 db.session.commit()
         job = self.clients[0].get('/api/client-jobs/client-operation-9').get_json()
         self.assertEqual(job['result']['status'], 409)
+
+
+class MutationRunningTests(unittest.TestCase):
+    """The in-process flag the refresh scheduler reads."""
+
+    def test_it_is_set_while_a_job_runs_and_released_when_the_job_fails(self):
+        seen = []
+
+        def execute(_app, _job_id):
+            seen.append(queue.mutation_running())
+
+        def fail(_app, _job_id):
+            execute(_app, _job_id)
+            raise RuntimeError('boom')
+
+        self.assertFalse(queue.mutation_running())
+        with patch.object(queue, '_execute', execute):
+            queue._run_job(app, 'none')
+        self.assertFalse(queue.mutation_running())
+        with patch.object(queue, '_execute', fail), \
+                patch.object(queue, '_mark_interrupted'):
+            queue._run_job(app, 'none')
+        self.assertEqual(seen, [True, True])
+        self.assertFalse(queue.mutation_running())
