@@ -879,6 +879,7 @@ class RenewConsistencyTests(unittest.TestCase):
         self.assertTrue(payload.get('config_applied'), payload)
         self.assertEqual(payload['final_state'], 'CONFIG_APPLIED_ACTIVATION_PENDING')
         self.assertEqual(payload['verify']['repair_attempts'], 1)
+        self.assertIsInstance(payload['timing']['converge_ms'], int)
         self.assertEqual(Transaction.query.filter_by(client_email=EMAIL).count(), 1)
         self.assertTrue(self.sms_fired())
 
@@ -982,6 +983,9 @@ class RenewConsistencyTests(unittest.TestCase):
         self.assertEqual(payload['client_state']['total_bytes'], 25 * GB)
         self.assertIsInstance(payload['timing']['cache_patch_ms'], int)
         self.assertIsNone(payload['timing']['queue_wait_ms'])
+        for stage in ('prepare_ms', 'verify_total_ms', 'finish_ms'):
+            self.assertIsInstance(payload['timing'][stage], int, stage)
+        self.assertIsNone(payload['timing']['converge_ms'], 'nothing to converge')
 
     # -- I. the durable operation ledger (the screenshot bug) -----------------
 

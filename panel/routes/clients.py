@@ -1826,11 +1826,17 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
         "update_post_ms": None,
         "reset_traffic_ms": None,
         "verify_fetch_ms": None,
+        "prepare_ms": None,
+        "verify_total_ms": None,
+        "converge_ms": None,
+        "finish_ms": None,
         "cache_patch_ms": None,
         "queue_wait_ms": g.get('queue_wait_ms'),
         "update_endpoint": None,
         "update_status": None,
     }
+
+    t_finish0 = None  # set once the cache patch is done
 
     def _finish(payload: dict, status_code: int = 200):
         nonlocal renew_lock_heartbeat_stop, client_operation
@@ -1841,6 +1847,10 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
             timing["total_ms"] = int((time.perf_counter() - t0) * 1000)
         except Exception:
             timing["total_ms"] = None
+        if t_finish0 is not None:
+            timing["finish_ms"] = int((time.perf_counter() - t_finish0) * 1000)
+            if isinstance(payload, dict) and isinstance(payload.get('timing'), dict):
+                payload['timing']['finish_ms'] = timing["finish_ms"]
         if isinstance(payload, dict):
             if client_operation is not None and 'verify' not in payload and operation_expected(client_operation):
                 context = operation_context(client_operation)
@@ -2163,6 +2173,7 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                 stats_up = 0
                 stats_down = 0
 
+        t_prepare0 = time.perf_counter()
         # If we used cached raw_client, merge in traffic/cap fields from the cached row.
         # This avoids undercounting usage when `raw_client` is missing one direction
         # OR contains a stale smaller number.
@@ -2511,6 +2522,7 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
         templates = collect_endpoint_templates(server.panel_type, 'client_update', CLIENT_UPDATE_FALLBACKS)
         errors = []
         t_update0 = time.perf_counter()
+        timing["prepare_ms"] = int((t_update0 - t_prepare0) * 1000)
         for template in templates:
             full_url = build_panel_url(server.host, template, replacements)
             if not full_url:
@@ -2632,6 +2644,7 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                             pass
                     timing["reset_traffic_ms"] = int((time.perf_counter() - t_reset0) * 1000)
 
+                t_verify0 = time.perf_counter()
                 # Account read-back still gates charging and EVE's cache update.
                 # Notification dispatch is independent of activation verification.
                 _mutation_evidence = {
@@ -3041,6 +3054,7 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
 
                 if (not verify.get("ok")) and verify.get("config_applied") \
                         and not _depleted_now and _is_v3:
+                    t_converge0 = time.perf_counter()
                     _layers, _repair_history = renew_activation.converge_activation(
                         verify=_reverify,
                         repair=_activation_repair,
@@ -3056,6 +3070,7 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                             if _l.config_applied and not _l.activation_converged
                             else (False, 'nothing to repair')),
                     )
+                    timing["converge_ms"] = int((time.perf_counter() - t_converge0) * 1000)
                     verify["repair_attempts"] = _repair_calls["count"]
                     verify["repair_history"] = _repair_history
                     if _repair_calls["count"]:
@@ -3108,6 +3123,7 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                 # below. An account whose quota and expiry HAD been applied was
                 # therefore left in EVE with no financial record and no message, and
                 # the operator could not tell whether to charge or to renew again.
+                timing["verify_total_ms"] = int((time.perf_counter() - t_verify0) * 1000)
                 _final_state = verify.get("final_state")
                 _config_applied = bool(verify.get("config_applied") or verify.get("ok"))
                 _activation_converged = (
@@ -3333,6 +3349,7 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                         "Renew cache sync failed (trace=%s, server_id=%s, email=%s)",
                         renewal_trace_id, server_id, email, exc_info=True,
                     )
+                t_finish0 = time.perf_counter()
 
                 # SMS automation (GMweb) — non-reseller-owned accounts only; runs
                 # in a background thread so it never delays the renew response.
@@ -3501,7 +3518,8 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                 # request whose ORM copy may predate another worker's finalization.
                 completed_payload['trace_id'] = renewal_trace_id
                 completed_payload['timing'] = dict(timing, total_ms=int(
-                    (time.perf_counter() - t0) * 1000))
+                    (time.perf_counter() - t0) * 1000), finish_ms=int(
+                    (time.perf_counter() - t_finish0) * 1000))
                 complete_client_operation(
                     client_operation, completed_payload, transaction_record,
                     # The operation stays resumable while activation has not converged:
