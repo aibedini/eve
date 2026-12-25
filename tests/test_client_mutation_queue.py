@@ -300,6 +300,29 @@ class ClientMutationQueueTests(unittest.TestCase):
         finally:
             engine.dispose()
 
+    def test_follow_up_work_runs_after_the_job_is_stored_and_cannot_change_it(self):
+        seen = []
+
+        def renew(server_id, inbound_id, email):
+            def follow_up():
+                job = db.session.get(queue.Job, job_id)
+                seen.append((job.state, queue.mutation_running()))
+                raise RuntimeError('cache write failed')
+
+            g.after_job_stored.append(follow_up)
+            return jsonify(success=True)
+
+        self.assertEqual(self.enqueue(1, 'later').status_code, 202)
+        with app.app_context():
+            job_id = queue._claim_job(set(), set())[0]
+        with patch.dict(app.view_functions, {'clients.renew_client': renew}):
+            queue._run_job(app, job_id)
+        self.assertEqual(seen, [('done', True)])
+        with app.app_context():
+            job = db.session.get(queue.Job, job_id)
+            self.assertEqual(job.state, 'done')
+            self.assertTrue(loads(job.result_data)['body']['success'])
+
     def test_queue_wait_is_measured_from_the_first_enqueue(self):
         seen = []
 

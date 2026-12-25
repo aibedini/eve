@@ -623,3 +623,42 @@ test('an add client job finishing after X still opens the new client modal', asy
     assert.equal(a.created.length, 1);
     assert.equal(a.hidden(), true);
 });
+
+const account = (totalGB, expiryTimestamp, up = 0) => ({ email: 'bob', totalGB, expiryTimestamp, up, down: 0 });
+const pendingRenewal = (used = 0) => ({ cache_pending: true,
+    mutation: { server_id: 4, email: 'bob', snapshot_revision: 0 },
+    client_state: { email: 'bob', enable: true, total_bytes: 200, expiry_time: 9000, used_up: used, used_down: 0 } });
+const shown = f => f.dashboard.data()[0].clients[0];
+
+test('a renewal answered before the cache write is not undone by an older row', () => {
+    const f = fixture();
+    f.dashboard.applySnapshotFull(payload(1, [inbound(4, 1, 'a', [account(100, 5000, 40)])]));
+    f.dashboard.applyClientMutation(pendingRenewal(40), { serverId: 4, inboundId: 1, email: 'bob' });
+    assert.equal(shown(f).totalGB, 200);
+    // A delta that still carries the old terms, then a full reload that does too.
+    f.dashboard.applySnapshotDelta(payload(2, [inbound(4, 1, 'a', [account(100, 5000, 41)])], 'delta'));
+    assert.equal(shown(f).totalGB, 200);
+    // A delta without this inbound says nothing about it.
+    f.dashboard.applySnapshotDelta(payload(3, [inbound(5, 1)], 'delta'));
+    f.dashboard.applySnapshotFull(payload(4, [inbound(4, 1, 'a', [account(100, 5000, 41)])]));
+    assert.equal(shown(f).totalGB, 200);
+    assert.equal(shown(f).expiryTimestamp, 9000);
+    // Once a snapshot carries the new terms, later changes are believed again.
+    f.dashboard.applySnapshotFull(payload(5, [inbound(4, 1, 'a', [account(200, 9000, 42)])]));
+    f.dashboard.applySnapshotFull(payload(6, [inbound(4, 1, 'a', [account(300, 9900)])]));
+    assert.equal(shown(f).totalGB, 300);
+});
+
+test('a pending traffic reset is held, and another change to the account replaces it', () => {
+    const f = fixture();
+    const reset = pendingRenewal(0);
+    Object.assign(reset.client_state, { total_bytes: 100, expiry_time: 5000 });
+    f.dashboard.applySnapshotFull(payload(1, [inbound(4, 1, 'a', [account(100, 5000, 40)])]));
+    f.dashboard.applyClientMutation(reset, { serverId: 4, inboundId: 1, email: 'bob' });
+    f.dashboard.applySnapshotFull(payload(2, [inbound(4, 1, 'a', [account(100, 5000, 40)])]));
+    assert.equal(shown(f).up, 0);
+    f.dashboard.applyClientMutation({ mutation: { server_id: 4, email: 'bob' },
+        client_state: { ...reset.client_state, enable: false } }, { serverId: 4, inboundId: 1 });
+    f.dashboard.applySnapshotFull(payload(3, [inbound(4, 1, 'a', [account(100, 5000, 7)])]));
+    assert.equal(shown(f).up, 7);
+});

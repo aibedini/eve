@@ -2438,6 +2438,57 @@ def _normalized_index(server_id):
         return None
 
 
+# Who announced a write to a client last. A deferred cache write compares it so it
+# never replaces what a newer operation put there.
+_CLIENT_WRITE_PREFIX = 'eve:client_write:'
+_CLIENT_WRITE_TTL = 300
+_local_client_writes = {}
+
+
+def _client_write_key(server_id, email) -> str:
+    return '%s%d:%s' % (_CLIENT_WRITE_PREFIX, int(server_id),
+                        str(email or '').strip().lower())
+
+
+def _mark_client_write(server_id, *emails) -> str:
+    token = secrets.token_hex(8)
+    client = get_redis()
+    for email in emails:
+        if not email:
+            continue
+        key = _client_write_key(server_id, email)
+        _local_client_writes[key] = token
+        if client is not None:
+            try:
+                client.set(key, token, ex=_CLIENT_WRITE_TTL)
+            except Exception:
+                pass
+    return token
+
+
+def _latest_client_write(server_id, email):
+    key = _client_write_key(server_id, email)
+    client = get_redis()
+    if client is not None:
+        try:
+            value = client.get(key)
+            if value:
+                return value.decode() if isinstance(value, bytes) else value
+        except Exception:
+            pass
+    return _local_client_writes.get(key)
+
+
+def _cached_reset_pair(server_id, email, client_uuid, up, down) -> dict:
+    """The cached counters, when the new ones are lower (a reset). Caller holds the lock."""
+    cached = [(int(cd.get('up') or 0), int(cd.get('down') or 0)) for _ib, cd in
+              _iter_cached_client_copies(server_id, email, client_uuid)]
+    old_up, old_down = max(cached, key=sum, default=(0, 0))
+    if int(up) + int(down) < old_up + old_down:
+        return {'before_up': old_up, 'before_down': old_down}
+    return {}
+
+
 def patch_cached_client(server_id, email, *, client_uuid=None, new_email=None,
                         comment=None, total_gb_bytes=None, expiry_ts=None,
                         enable=None, up=None, down=None, publish=True,
@@ -2455,6 +2506,28 @@ def patch_cached_client(server_id, email, *, client_uuid=None, new_email=None,
     passed nothing: leaving the counters unwritten is what let a renewal's traffic
     view drift back to the pre-mutation numbers.
     """
+    return announce_client_patch(
+        server_id, email, client_uuid=client_uuid, new_email=new_email,
+        comment=comment, total_gb_bytes=total_gb_bytes, expiry_ts=expiry_ts,
+        enable=enable, up=up, down=down, publish=publish, operation=operation,
+        verified_state=verified_state, inbound_id=inbound_id)()
+
+
+def announce_client_patch(server_id, email, *, client_uuid=None, new_email=None,
+                          comment=None, total_gb_bytes=None, expiry_ts=None,
+                          enable=None, up=None, down=None, publish=True,
+                          operation=None, verified_state=None, inbound_id=None,
+                          before_wait=None):
+    """The cheap half of :func:`patch_cached_client`; returns the other half.
+
+    Announcing bumps the server revision (so a read already in flight loses), marks
+    the server active and records the read-your-writes fence. The returned
+    ``apply()`` rewrites the cached block and publishes it. A caller that runs it
+    later passes ``deferred=True`` and can read ``apply.announced`` (what is known
+    before the cache is written) and ``apply.ok`` (whether the write was published).
+    ``before_wait`` bounds the wait for the snapshot lock while reading the old
+    counters.
+    """
     from app import _get_dashboard_status_thresholds, _get_panel_ui_lang, app, format_bytes  # deferred: app-level helper, avoids circular import
     verified = verified_state if isinstance(verified_state, dict) else None
     effective_up = up if up is not None else (verified or {}).get('used_up')
@@ -2463,17 +2536,20 @@ def patch_cached_client(server_id, email, *, client_uuid=None, new_email=None,
     # A write that lowers the counters is a traffic reset. The old pair has to be read
     # before the patch below overwrites it, so the fence can recognise it later.
     before = {}
+    missed_before = False
     if publish and effective_up is not None and effective_down is not None:
-        with GLOBAL_REFRESH_LOCK:
-            cached = [(int(cd.get('up') or 0), int(cd.get('down') or 0)) for _ib, cd in
-                      _iter_cached_client_copies(server_id, email, client_uuid)]
-        old_up, old_down = max(cached, key=sum, default=(0, 0))
-        if int(effective_up) + int(effective_down) < old_up + old_down:
-            before = {'before_up': old_up, 'before_down': old_down}
+        if GLOBAL_REFRESH_LOCK.acquire(timeout=-1 if before_wait is None else before_wait):
+            try:
+                before = _cached_reset_pair(
+                    server_id, email, client_uuid, effective_up, effective_down)
+            finally:
+                GLOBAL_REFRESH_LOCK.release()
+        else:
+            missed_before = True
     operation = operation or ('rotate' if new_email else 'update')
     revision_before = get_server_revision(server_id) if publish else None
-    patched_row = None
-    affected_inbounds = set()
+    fence_email = None
+    write_token = None
     if publish:
         # The panel mutation is authoritative even if this worker's local cache
         # has no matching row.  Invalidate stale refreshes before best-effort RAM sync.
@@ -2503,138 +2579,187 @@ def patch_cached_client(server_id, email, *, client_uuid=None, new_email=None,
                     server_id, fence_email, fence_state, **before)
             except Exception:
                 pass
-    try:
-        write_context = serialized_server_snapshot_write(server_id) if publish else GLOBAL_REFRESH_LOCK
-        with write_context:
-            thresholds = _get_dashboard_status_thresholds()
-            lang = _get_panel_ui_lang()
-            for _ib, cd in _iter_cached_client_copies(server_id, email, client_uuid):
-                affected_inbounds.add((int(server_id), _ib.get('id')))
-                raw = cd.get('raw_client')
-                if not isinstance(raw, dict):
-                    raw = {}
-                    cd['raw_client'] = raw
-                if comment is not None:
-                    raw['comment'] = comment
-                if total_gb_bytes is not None:
-                    raw['totalGB'] = int(total_gb_bytes)
-                if expiry_ts is not None:
-                    raw['expiryTime'] = int(expiry_ts)
-                if enable is not None:
-                    raw['enable'] = bool(enable)
-                if new_email is not None:
-                    raw['email'] = new_email
-                if effective_up is not None:
-                    cd['up'] = int(effective_up)
-                    cd['up_formatted'] = format_bytes(int(effective_up))
-                if effective_down is not None:
-                    cd['down'] = int(effective_down)
-                    cd['down_formatted'] = format_bytes(int(effective_down))
-                _recompute_cached_client(
-                    cd, thresholds, lang,
-                    config_changed=any(value is not None for value in (
-                        comment, total_gb_bytes, expiry_ts, enable, new_email)),
-                    telemetry_changed=(effective_up is not None
-                                       or effective_down is not None))
-                changed = True
-                patched_row = cd
-            if changed:
-                index = _normalized_index(server_id)
-                if index is not None and new_email is not None:
-                    old_key = snapshot_model.client_key(
-                        {'id': client_uuid, 'email': email})
-                    new_key = snapshot_model.client_key(
-                        {'id': client_uuid, 'email': new_email})
-                    if old_key != new_key and old_key in (index.get('entities') or {}):
-                        index['entities'][new_key] = index['entities'].pop(old_key)
-                        index['memberships'][new_key] = index['memberships'].pop(old_key, [])
-                _recompute_cached_server_stats(server_id)
-                if _normalized_server(server_id):
-                    snapshot_delta.mark_dirty(inbound_keys=affected_inbounds)
+        write_token = _mark_client_write(server_id, email, new_email)
+
+    def apply(*, wait_seconds=None, deferred=False):
+        apply.ok = False
+        changed = False
+        superseded = False
+        patched_row = None
+        affected_inbounds = set()
+        try:
+            if not publish:
+                write_context = GLOBAL_REFRESH_LOCK
+            elif wait_seconds is None:
+                write_context = serialized_server_snapshot_write(server_id)
+            else:
+                write_context = serialized_server_snapshot_write(
+                    server_id, wait_seconds=wait_seconds)
+            with write_context:
+                superseded = deferred and publish and any(
+                    _latest_client_write(server_id, key) not in (None, write_token)
+                    for key in (email, new_email) if key)
+                if superseded:
+                    copies = ()
                 else:
-                    snapshot_delta.mark_dirty(server_ids=[server_id])
-                # Credentials changed: drop this server's cached subscription
-                # responses so the next client poll reads the new ones.
-                subscription_cache.invalidate_server(server_id)
-                GLOBAL_SERVER_DATA['last_update'] = datetime.utcnow().isoformat()
-            if changed and publish:
-                if not publish_snapshot_to_redis([server_id]) and get_redis() is not None:
-                    app.logger.warning(
-                        "patch_cached_client Redis sync failed (server_id=%s, email=%s)",
-                        server_id, email,
-                    )
-    except Exception as exc:
-        app.logger.warning(
-            "patch_cached_client failed (server_id=%s, email=%s): %s",
-            server_id, email, exc, exc_info=True,
+                    copies = list(_iter_cached_client_copies(server_id, email, client_uuid))
+                    if missed_before and fence_email and verified:
+                        late = _cached_reset_pair(
+                            server_id, email, client_uuid, effective_up, effective_down)
+                        if late:
+                            refresh_policy.record_client_fence(
+                                server_id, fence_email, verified, **late)
+                thresholds = _get_dashboard_status_thresholds()
+                lang = _get_panel_ui_lang()
+                for _ib, cd in copies:
+                    affected_inbounds.add((int(server_id), _ib.get('id')))
+                    raw = cd.get('raw_client')
+                    if not isinstance(raw, dict):
+                        raw = {}
+                        cd['raw_client'] = raw
+                    if comment is not None:
+                        raw['comment'] = comment
+                    if total_gb_bytes is not None:
+                        raw['totalGB'] = int(total_gb_bytes)
+                    if expiry_ts is not None:
+                        raw['expiryTime'] = int(expiry_ts)
+                    if enable is not None:
+                        raw['enable'] = bool(enable)
+                    if new_email is not None:
+                        raw['email'] = new_email
+                    if effective_up is not None:
+                        cd['up'] = int(effective_up)
+                        cd['up_formatted'] = format_bytes(int(effective_up))
+                    if effective_down is not None:
+                        cd['down'] = int(effective_down)
+                        cd['down_formatted'] = format_bytes(int(effective_down))
+                    _recompute_cached_client(
+                        cd, thresholds, lang,
+                        config_changed=any(value is not None for value in (
+                            comment, total_gb_bytes, expiry_ts, enable, new_email)),
+                        telemetry_changed=(effective_up is not None
+                                           or effective_down is not None))
+                    changed = True
+                    patched_row = cd
+                if changed:
+                    index = _normalized_index(server_id)
+                    if index is not None and new_email is not None:
+                        old_key = snapshot_model.client_key(
+                            {'id': client_uuid, 'email': email})
+                        new_key = snapshot_model.client_key(
+                            {'id': client_uuid, 'email': new_email})
+                        if old_key != new_key and old_key in (index.get('entities') or {}):
+                            index['entities'][new_key] = index['entities'].pop(old_key)
+                            index['memberships'][new_key] = index['memberships'].pop(old_key, [])
+                    _recompute_cached_server_stats(server_id)
+                    if _normalized_server(server_id):
+                        snapshot_delta.mark_dirty(inbound_keys=affected_inbounds)
+                    else:
+                        snapshot_delta.mark_dirty(server_ids=[server_id])
+                    # Credentials changed: drop this server's cached subscription
+                    # responses so the next client poll reads the new ones.
+                    subscription_cache.invalidate_server(server_id)
+                    GLOBAL_SERVER_DATA['last_update'] = datetime.utcnow().isoformat()
+                if changed and publish:
+                    if not publish_snapshot_to_redis([server_id]) and get_redis() is not None:
+                        app.logger.warning(
+                            "patch_cached_client Redis sync failed (server_id=%s, email=%s)",
+                            server_id, email,
+                        )
+                        if deferred:
+                            raise RuntimeError('snapshot publish failed')
+        except Exception as exc:
+            app.logger.warning(
+                "patch_cached_client failed (server_id=%s, email=%s): %s",
+                server_id, email, exc, exc_info=True,
+            )
+            if deferred:
+                _request_targeted_cache_repair(server_id, email)
+            return ClientMutationResult(
+                server_id=server_id, email=new_email or email, operation=operation,
+                client_id=client_uuid, verified=bool(verified), changed=False,
+                client_state=(verified if verified else None),
+            )
+        if superseded:
+            # A newer write owns this row. Its values may be partial, so re-read the server.
+            _request_targeted_cache_repair(server_id, email)
+            return announced()
+        apply.ok = True
+        if publish:
+            _report_cache_patch(server_id, email, client_uuid, revision_before, changed)
+            if not changed:
+                # Nothing local matched (empty/stale snapshot, renamed mailbox, a client
+                # an inbound does not carry yet). The revision already moved, so a stale
+                # refresh cannot overwrite the panel write -- but the browser would keep
+                # the old row until the next cycle. Repair just this server now.
+                _request_targeted_cache_repair(server_id, email)
+        if patched_row is not None:
+            state = normalize_client_state(row=patched_row, inbound_id=inbound_id)
+            if verified:
+                # The row is this worker's merged view; the verified read is the panel's
+                # own answer. Publish the verified values and keep only the freshness
+                # stamps (and any presentation the read did not carry) from the row --
+                # otherwise a renew reports the pre-mutation telemetry it just replaced.
+                state = dict(verified)
+                row_state = normalize_client_state(row=patched_row, inbound_id=inbound_id)
+                for key in ('config_updated_at', 'telemetry_updated_at', 'service_state',
+                            'service_state_label', 'service_state_emoji',
+                            'service_state_tag', 'inbound_id'):
+                    if state.get(key) is None and row_state.get(key) is not None:
+                        state[key] = row_state[key]
+        elif verified:
+            state = verified
+        else:
+            state = None
+        # The browser's cursor is a snapshot revision; publish the one this mutation
+        # landed at so the next poll asks for changes after it.
+        snapshot_revision = 0
+        if publish:
+            try:
+                snapshot_revision = int(snapshot_delta.current_revision(
+                    GLOBAL_SERVER_DATA, force=True) or 0)
+            except Exception:
+                snapshot_revision = 0
+            if not changed:
+                # A miss this worker could not merge (an empty cache, a renamed or
+                # newly-created client): nothing in its snapshot moved, so force a revision
+                # or a viewer's cursor would never reach the event recorded below and the
+                # other tabs would keep the stale row until a full refresh.
+                try:
+                    snapshot_revision = int(snapshot_delta.touch(GLOBAL_SERVER_DATA)
+                                            or snapshot_revision)
+                except Exception:
+                    pass
+        if publish:
+            # Phase 9: leave a client-level trace so the SSE stream can hand the other tabs
+            # this one client (with its verified state) instead of making them fetch a delta.
+            client_events.record(
+                server_id, client_id=client_uuid, email=new_email or email,
+                revision=snapshot_revision, operation=operation,
+                # `state` is already None unless a patched row or a verified read exists,
+                # so an unverified write never travels as adoptable state.
+                client_state=state,
+                deleted=False)
+        return ClientMutationResult(
+            server_id=server_id, email=new_email or email, operation=operation,
+            client_id=client_uuid, verified=bool(verified), changed=changed,
+            client_state=state,
+            server_revision=(get_server_revision(server_id) if publish else 0),
+            snapshot_revision=snapshot_revision,
         )
+
+    def announced():
         return ClientMutationResult(
             server_id=server_id, email=new_email or email, operation=operation,
             client_id=client_uuid, verified=bool(verified), changed=False,
-            client_state=(verified if verified else None),
+            client_state=verified,
+            server_revision=(get_server_revision(server_id) if publish else 0),
         )
-    if publish:
-        _report_cache_patch(server_id, email, client_uuid, revision_before, changed)
-        if not changed:
-            # Nothing local matched (empty/stale snapshot, renamed mailbox, a client
-            # an inbound does not carry yet). The revision already moved, so a stale
-            # refresh cannot overwrite the panel write -- but the browser would keep
-            # the old row until the next cycle. Repair just this server now.
-            _request_targeted_cache_repair(server_id, email)
-    if patched_row is not None:
-        state = normalize_client_state(row=patched_row, inbound_id=inbound_id)
-        if verified:
-            # The row is this worker's merged view; the verified read is the panel's
-            # own answer. Publish the verified values and keep only the freshness
-            # stamps (and any presentation the read did not carry) from the row --
-            # otherwise a renew reports the pre-mutation telemetry it just replaced.
-            state = dict(verified)
-            row_state = normalize_client_state(row=patched_row, inbound_id=inbound_id)
-            for key in ('config_updated_at', 'telemetry_updated_at', 'service_state',
-                        'service_state_label', 'service_state_emoji',
-                        'service_state_tag', 'inbound_id'):
-                if state.get(key) is None and row_state.get(key) is not None:
-                    state[key] = row_state[key]
-    elif verified:
-        state = verified
-    else:
-        state = None
-    # The browser's cursor is a snapshot revision; publish the one this mutation
-    # landed at so the next poll asks for changes after it.
-    snapshot_revision = 0
-    if publish:
-        try:
-            snapshot_revision = int(snapshot_delta.current_revision(
-                GLOBAL_SERVER_DATA, force=True) or 0)
-        except Exception:
-            snapshot_revision = 0
-        if not changed:
-            # A miss this worker could not merge (an empty cache, a renamed or
-            # newly-created client): nothing in its snapshot moved, so force a revision
-            # or a viewer's cursor would never reach the event recorded below and the
-            # other tabs would keep the stale row until a full refresh.
-            try:
-                snapshot_revision = int(snapshot_delta.touch(GLOBAL_SERVER_DATA)
-                                        or snapshot_revision)
-            except Exception:
-                pass
-    if publish:
-        # Phase 9: leave a client-level trace so the SSE stream can hand the other tabs
-        # this one client (with its verified state) instead of making them fetch a delta.
-        client_events.record(
-            server_id, client_id=client_uuid, email=new_email or email,
-            revision=snapshot_revision, operation=operation,
-            # `state` is already None unless a patched row or a verified read exists,
-            # so an unverified write never travels as adoptable state.
-            client_state=state,
-            deleted=False)
-    return ClientMutationResult(
-        server_id=server_id, email=new_email or email, operation=operation,
-        client_id=client_uuid, verified=bool(verified), changed=changed,
-        client_state=state,
-        server_revision=(get_server_revision(server_id) if publish else 0),
-        snapshot_revision=snapshot_revision,
-    )
+
+    apply.announced = announced()
+    apply.ok = False
+    return apply
+
 
 def _report_cache_patch(server_id, email, client_uuid, revision_before, changed):
     """Structured write-through outcome. Never logs a credential or a token.

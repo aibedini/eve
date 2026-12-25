@@ -312,6 +312,8 @@ def _dispatch(app, job, data, endpoint, path, payload, **arguments):
                                   environ_overrides={'REMOTE_ADDR': data['remote_addr']}):
         session['admin_id'] = job.admin_id
         g.client_mutation_job = True
+        # Work a view leaves for after the job result is stored (same thread).
+        g.after_job_stored = data.setdefault('after_stored', [])
         queued_at = data.get('queued_at')  # absent on jobs queued before the upgrade
         g.queue_wait_ms = None if queued_at is None else max(0, int((time.time() - queued_at) * 1000))
         try:
@@ -375,9 +377,21 @@ def _execute(app, job_id):
                 result['membership_updated'] = True
         _complete(job, status, result)
     finally:
+        # Before the account lock is released: a second operation waits for this.
+        _run_after_stored(app, job_id, data.get('after_stored') or ())
         if heartbeat is not None:
             heartbeat.set()
         _release_renew_lock(lock_key, token)
+
+
+def _run_after_stored(app, job_id, callbacks):
+    for callback in callbacks:
+        try:
+            callback()
+        except Exception as exc:
+            db.session.rollback()
+            app.logger.error('Client mutation job %s follow-up failed (%s)',
+                             job_id, type(exc).__name__)
 
 
 def _complete(job, status, result):

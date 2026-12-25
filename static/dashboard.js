@@ -1024,6 +1024,7 @@
 
         allInboundsData = merge(allInboundsData);
         inboundsData = allInboundsData;
+        holdPendingClientStates(newBlock);
         // One store: refresh the search index and the counters for this block too.
         clientStoreChanged({ render: false });
     }
@@ -1372,13 +1373,15 @@
         }
         if (!serverId || !email) return false;
 
+        const key = `${parseInt(serverId)}|${String(email).toLowerCase()}`;
+        pendingClientStates.delete(key);
         if (mutation && mutation.deleted) {
             removeLocalClient(serverId, inboundId, email);
             return true;
         }
         if (!state) return false;
 
-        return patchLocalClient(serverId, inboundId, email, {
+        const patch = {
             enable: state.enable,
             totalGB: state.total_bytes,
             expiryTimestamp: state.expiry_time,
@@ -1387,7 +1390,51 @@
             service_state_label: state.service_state_label,
             service_state_emoji: state.service_state_emoji,
             service_state_tag: state.service_state_tag,
-        }, { render: true });
+        };
+        if (data.cache_pending) {
+            const local = findClientCopy(allInboundsData, serverId, email);
+            pendingClientStates.set(key, { serverId, inboundId, email, patch,
+                usedBefore: local ? clientUsedBytes(local) : 0, until: Date.now() + PENDING_CLIENT_STATE_MS });
+        }
+        return patchLocalClient(serverId, inboundId, email, patch, { render: true });
+    }
+
+    // A queued renewal answers before the server cache is rewritten, so a snapshot
+    // read in between still carries the old row. Hold the verified values until one
+    // carries the new terms.
+    const PENDING_CLIENT_STATE_MS = 60000;
+    const pendingClientStates = new Map();
+
+    function clientUsedBytes(client) {
+        return (Number(client.up) || 0) + (Number(client.down) || 0);
+    }
+
+    function findClientCopy(inbounds, serverId, email) {
+        const wanted = String(email).toLowerCase();
+        for (const inbound of (inbounds || [])) {
+            if (parseInt(inbound?.server_id) !== parseInt(serverId)) continue;
+            const found = (inbound.clients || []).find(c => String(c?.email || '').toLowerCase() === wanted);
+            if (found) return found;
+        }
+        return null;
+    }
+
+    // `incoming` is what the server just sent: rows it did not resend prove nothing.
+    function holdPendingClientStates(incoming) {
+        pendingClientStates.forEach((pending, key) => {
+            if (Date.now() > pending.until) { pendingClientStates.delete(key); return; }
+            const row = findClientCopy(incoming, pending.serverId, pending.email);
+            if (!row) return;
+            const { patch, usedBefore } = pending;
+            const used = (Number(patch.up) || 0) + (Number(patch.down) || 0);
+            const differs = (value, expected) => expected != null && Number(value) !== Number(expected);
+            const stale = differs(row.totalGB, patch.totalGB)
+                || differs(row.expiryTimestamp, patch.expiryTimestamp)
+                // A traffic reset that changed neither term: the old counters are back.
+                || (usedBefore > used && clientUsedBytes(row) >= usedBefore);
+            if (!stale) { pendingClientStates.delete(key); return; }
+            patchLocalClient(pending.serverId, pending.inboundId, pending.email, patch, { render: false });
+        });
     }
 
     function getLocalClientRef(serverId, inboundId, email) {
@@ -1682,6 +1729,7 @@
         // Clear pending servers since we have full data
         pendingServers = [];
         updateStats(data.stats, serverStatuses.length);
+        holdPendingClientStates(data.inbounds);
         // The store changed: the funnel invalidates the search index, recomputes the
         // per-inbound counters and re-renders (Phase 8).
         clientStoreChanged();
@@ -1711,6 +1759,7 @@
         inboundsData = allInboundsData;
         serverStatuses = data.servers || [];
         updateStats(data.stats, serverStatuses.length);
+        holdPendingClientStates(changed);
         // Same funnel as a full snapshot: one store drives cards/search/filters/counters.
         clientStoreChanged();
     }
