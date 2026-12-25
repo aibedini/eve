@@ -365,6 +365,12 @@ MAPPING = (
         ['tests.test_subscription_page_layout'],
         ['tests.test_i18n_pages'],
     )),
+    ('static/server-access-selector.js', (
+        # The selector shared by the Users and Subscription Manager pages; its
+        # behaviour is covered by tests/server-access-selector.test.js (node --test).
+        ['tests.test_i18n_pages'],
+        ['tests.test_ui_design_system', 'tests.test_static_caching'],
+    )),
     ('static/sub-layout-editor.js', (
         ['tests.test_i18n_pages', 'tests.test_subscription_page_layout'],
         [],

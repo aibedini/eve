@@ -1657,7 +1657,7 @@
                 <div class="server-selection-wrapper" style="margin-top: 8px;">
                     <div class="select-all-container">
                         <label class="checkbox-label" style="margin-bottom: 0 !important;" data-onclick="event.stopPropagation()">
-                            <input type="checkbox" id="announcement-targets-all" data-onchange="ann_toggleAllServers(this)">
+                            <input type="checkbox" id="announcement-targets-all">
                             <span class="checkmark"></span>
                         </label>
                         <div class="server-list-meta">
@@ -1774,6 +1774,7 @@
 
 <script nonce="{{ csp_nonce }}">window.EVE_I18N = {{ i18n_catalog('sub_manager')|tojson }};</script>
 <script src="{{ url_for('static', filename='sub-layout-editor.js') }}" defer></script>
+<script src="{{ url_for('static', filename='server-access-selector.js') }}"></script>
 <script nonce="{{ csp_nonce }}">
     let apps = [];
     document.addEventListener('DOMContentLoaded', loadApps);
@@ -2468,9 +2469,10 @@
         }
     }
 
-    // Announcement Targets (reseller-style selector)
-    let annTargets = null;      // servers with their inbounds, once loaded on this page
-    let annTargetsRequest = null;
+    const annSelector = createServerAccessSelector({
+        inputId: 'announcement-targets', listId: 'announcement-server-list',
+        selectAllId: 'announcement-targets-all', counterId: 'announcement-global-counter',
+    });
 
     function escapeHtml(s) {
         return String(s || '')
@@ -2494,23 +2496,11 @@
         }
     }
 
-    async function ann_fetchJson(url) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 20000);
-        try {
-            const response = await fetch(url, { cache: 'no-store', signal: controller.signal });
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            return await response.json();
-        } finally {
-            clearTimeout(timer);
-        }
-    }
-
     async function loadAnnouncements({ background = false } = {}) {
         const seq = ++annLoadSeq;
         annLoadsInFlight++;
         try {
-            const data = await ann_fetchJson('/api/announcements');
+            const data = await fetchJsonWithTimeout('/api/announcements');
             if (seq <= annShownSeq) return;
             annShownSeq = seq;
             announcements = Array.isArray(data) ? data : (data.announcements || []);
@@ -2610,271 +2600,6 @@
                 hasSecond: false
             });
         }
-    }
-
-    // Painting only reads #announcement-targets; only the user's toggles write it.
-    function ann_showTargets() {
-        ann_renderServerList();
-        ann_loadTargets();
-    }
-
-    function ann_loadTargets() {
-        annTargetsRequest ??= (async () => {
-            try {
-                const data = await ann_fetchJson('/api/announcements/targets');
-                if (!data.success) throw new Error(data.error);
-                // Re-rendering closes accordions, so only do it when something changed.
-                if (JSON.stringify(data.servers) !== JSON.stringify(annTargets)) {
-                    annTargets = data.servers;
-                    ann_renderServerList();
-                }
-            } catch (e) {
-                console.error('Error loading announcement targets:', e);
-                if (!annTargets) {
-                    document.getElementById('announcement-server-list').innerHTML = `
-                        <div class="inbound-empty">
-                            <p>${_t('Could not load servers')}</p>
-                            <button type="button" class="btn btn-secondary" data-onclick="ann_showTargets()">${_t('Retry')}</button>
-                        </div>`;
-                }
-            } finally {
-                annTargetsRequest = null;
-            }
-        })();
-        return annTargetsRequest;
-    }
-
-    function ann_renderServerList() {
-        const list = document.getElementById('announcement-server-list');
-        if (!list) return;
-        const allCheckbox = document.getElementById('announcement-targets-all');
-        allCheckbox.disabled = !annTargets;
-        if (!annTargets) {
-            allCheckbox.checked = false;
-            allCheckbox.indeterminate = false;
-            document.getElementById('announcement-global-counter').innerText = '0 / 0';
-            list.innerHTML = '<div class="inbound-empty">' + _t('Loading servers...') + '</div>';
-            return;
-        }
-
-        list.innerHTML = annTargets.map((s, idx) => {
-            const statusClass = s.enabled ? '' : 'disabled';
-            const inbounds = s.inbounds;
-
-            const inboundItems = inbounds.length > 0 ? inbounds.map(inb => {
-                return `
-                    <label class="inbound-item checkbox-label">
-                        <input type="checkbox" class="ann-inbound-checkbox" data-server="${s.id}" value="${inb.id}" data-onchange="ann_onSelectionChange(${s.id})">
-                        <span class="checkmark"></span>
-                        <div class="inbound-details">
-                            <span class="inbound-name">${escapeHtml(inb.remark || 'Inbound')}</span>
-                            <span class="protocol-badge">${escapeHtml(inb.protocol || '')}</span>
-                            <span class="port-number">:${escapeHtml(inb.port || '')}</span>
-                        </div>
-                    </label>
-                `;
-            }).join('') : '<div class="inbound-empty">' + _t('No inbounds found') + '</div>';
-
-            return `
-                <div class="server-accordion ${idx === 0 ? 'open' : ''}" data-server-id="${s.id}">
-                    <div class="server-accordion-header" data-onclick="ann_toggleServerAccordion(event, ${s.id})">
-                        <label class="checkbox-label" data-onclick="event.stopPropagation()">
-                            <input type="checkbox" class="ann-server-checkbox" value="${s.id}" data-server="${s.id}" data-onchange="ann_toggleServerInbounds(${s.id}, this)">
-                            <span class="checkmark"></span>
-                        </label>
-
-                        <div class="header-content">
-                            <div class="server-info-block">
-                                <span class="server-name">${escapeHtml(s.name || '')}</span>
-                                <span class="server-host">${escapeHtml(s.host || '')}</span>
-                            </div>
-                            <div style="display: flex; align-items: center;">
-                                <span class="status-dot ${statusClass}" title="${s.enabled ? 'Online' : 'Disabled'}"></span>
-                                <span class="chevron">▾</span>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="inbound-list" id="ann-inbound-list-${s.id}">
-                        <div class="inbound-list-header">
-                            <label class="checkbox-label">
-                                <input type="checkbox" class="ann-inbound-select-all" data-server="${s.id}" data-onchange="ann_toggleServerInbounds(${s.id}, this)">
-                                <span class="checkmark"></span>
-                            </label>
-                            <div class="inbound-header-text">
-                                <span>${_t('Select All Inbounds')}</span>
-                                <span class="count-pill inbound-counter" id="ann-inbound-count-${s.id}">0 / 0</span>
-                            </div>
-                        </div>
-                        ${inboundItems}
-                    </div>
-                </div>
-            `;
-        }).join('');
-
-        ann_paintSelection();
-    }
-
-    function ann_normalizeAllowedInput(raw) {
-        if (!raw) return [];
-        if (raw === '*') return '*';
-        if (typeof raw === 'string') {
-            const trimmed = raw.trim();
-            if (trimmed === '*') return '*';
-            try {
-                const parsed = JSON.parse(trimmed);
-                return ann_normalizeAllowedInput(parsed);
-            } catch (e) {
-                const ids = trimmed.split(',').map(v => parseInt(v.trim())).filter(v => !isNaN(v));
-                return ids.map(id => ({ server_id: id, inbounds: '*' }));
-            }
-        }
-
-        const entries = Array.isArray(raw) ? raw : [raw];
-        const merged = new Map();
-
-        entries.forEach(item => {
-            let serverId;
-            let inboundRules = '*';
-
-            if (typeof item === 'number' || (typeof item === 'string' && item.trim() !== '*')) {
-                serverId = parseInt(item);
-                inboundRules = '*';
-            } else if (item && typeof item === 'object') {
-                serverId = parseInt(item.server_id || item.server || item.id);
-                const inb = item.inbounds;
-                if (Array.isArray(inb)) {
-                    inboundRules = inb.map(v => parseInt(v)).filter(v => !isNaN(v));
-                } else if (inb === '*' || (typeof inb === 'string' && inb.trim() === '*') || typeof inb === 'undefined') {
-                    inboundRules = '*';
-                } else {
-                    const num = parseInt(inb);
-                    inboundRules = isNaN(num) ? [] : [num];
-                }
-            }
-
-            if (!serverId || isNaN(serverId)) return;
-
-            if (!merged.has(serverId)) {
-                merged.set(serverId, inboundRules === '*' ? '*' : new Set(inboundRules));
-            } else {
-                const existing = merged.get(serverId);
-                if (existing === '*' || inboundRules === '*') {
-                    merged.set(serverId, '*');
-                } else {
-                    inboundRules.forEach(v => merged.get(serverId).add(v));
-                }
-            }
-        });
-
-        return Array.from(merged.entries()).map(([sid, inb]) => ({
-            server_id: sid,
-            inbounds: inb === '*' ? '*' : Array.from(inb)
-        }));
-    }
-
-    // Map of server id to '*' or a list of inbound ids.
-    function ann_targetRules(raw, serverIds) {
-        const value = ann_normalizeAllowedInput((raw || '').trim());
-        return new Map(value === '*'
-            ? serverIds.map(id => [id, '*'])
-            : value.map(rule => [rule.server_id, rule.inbounds]));
-    }
-
-    // Only the touched server changes (`rule` null clears it); every other saved rule is kept as it was.
-    function ann_targetsAfterToggle(raw, serverIds, serverId, rule) {
-        const rules = ann_targetRules(raw, serverIds);
-        if (rule === null) rules.delete(serverId);
-        else rules.set(serverId, rule);
-        if (serverIds.length && serverIds.every(id => rules.get(id) === '*')) return '*';
-        return JSON.stringify(Array.from(rules, ([server_id, inbounds]) => ({ server_id, inbounds })));
-    }
-
-    function ann_serverCard(serverId) {
-        return document.querySelector(`.server-accordion[data-server-id="${serverId}"]`);
-    }
-
-    function ann_paintSelection() {
-        if (!annTargets) return;
-        const rules = ann_targetRules(
-            document.getElementById('announcement-targets').value, annTargets.map(s => s.id));
-        annTargets.forEach(s => {
-            const card = ann_serverCard(s.id);
-            if (!card) return;
-            const rule = rules.get(s.id);
-            const all = rule === '*' || rule?.length === 0;
-            card.querySelector('.ann-server-checkbox').checked = rule !== undefined;
-            card.querySelectorAll('.ann-inbound-checkbox').forEach(cb => {
-                cb.checked = all || !!rule?.includes(Number(cb.value));
-            });
-            ann_updateCounts(s.id);
-        });
-        ann_updateGlobalSelectionState();
-    }
-
-    function ann_onSelectionChange(serverId) {
-        const card = ann_serverCard(serverId);
-        if (!card) return;
-        const total = card.querySelectorAll('.ann-inbound-checkbox').length;
-        const ids = Array.from(card.querySelectorAll('.ann-inbound-checkbox:checked'), cb => Number(cb.value));
-        const selected = total ? ids.length > 0 : card.querySelector('.ann-server-checkbox').checked;
-        const hidden = document.getElementById('announcement-targets');
-        hidden.value = ann_targetsAfterToggle(
-            hidden.value, annTargets.map(s => s.id), serverId,
-            selected ? (ids.length === total ? '*' : ids) : null);
-        ann_updateCounts(serverId);
-        ann_updateGlobalSelectionState();
-    }
-
-    function ann_toggleServerAccordion(event, serverId) {
-        ann_serverCard(serverId)?.classList.toggle('open');
-    }
-
-    function ann_toggleServerInbounds(serverId, sourceCheckbox) {
-        ann_serverCard(serverId)?.querySelectorAll('.ann-server-checkbox, .ann-inbound-checkbox').forEach(cb => {
-            cb.checked = sourceCheckbox.checked;
-            cb.indeterminate = false;
-        });
-        ann_onSelectionChange(serverId);
-    }
-
-    function ann_updateCounts(serverId) {
-        const container = ann_serverCard(serverId);
-        if (!container) return;
-
-        const checkboxes = container.querySelectorAll('.ann-inbound-checkbox');
-        const checked = container.querySelectorAll('.ann-inbound-checkbox:checked');
-
-        const counterEl = container.querySelector('.inbound-counter');
-        if (counterEl) counterEl.innerText = `${checked.length} / ${checkboxes.length}`;
-
-        const selectAllInbound = container.querySelector('.ann-inbound-select-all');
-        const serverMainCheckbox = container.querySelector('.ann-server-checkbox');
-        // A server without inbounds is selected or not by its own checkbox.
-        const all = checkboxes.length ? checked.length === checkboxes.length : serverMainCheckbox.checked;
-        const some = !all && checked.length > 0;
-
-        [selectAllInbound, serverMainCheckbox].forEach(cb => {
-            cb.checked = all;
-            cb.indeterminate = some;
-        });
-    }
-
-    function ann_toggleAllServers(sourceCheckbox) {
-        document.getElementById('announcement-targets').value = sourceCheckbox.checked ? '*' : '[]';
-        ann_paintSelection();
-    }
-
-    function ann_updateGlobalSelectionState() {
-        const serverCheckboxes = Array.from(document.querySelectorAll('.ann-server-checkbox'));
-        const checked = serverCheckboxes.filter(cb => cb.checked).length;
-        const partial = serverCheckboxes.some(cb => cb.indeterminate);
-        const all = serverCheckboxes.length > 0 && checked === serverCheckboxes.length;
-
-        document.getElementById('announcement-global-counter').innerText = `${checked} / ${serverCheckboxes.length}`;
-        const allCheckbox = document.getElementById('announcement-targets-all');
-        allCheckbox.checked = all;
-        allCheckbox.indeterminate = !all && (checked > 0 || partial);
     }
 
     function closeAnnouncementModal() {
@@ -3172,7 +2897,7 @@
         annFormSession++;
         initAnnouncementShamsiPicker();
         document.getElementById('announcement-modal').classList.remove('hidden');
-        ann_showTargets();
+        annSelector.show();
     }
 
     function openAddAnnouncementModal() {

@@ -635,10 +635,10 @@ class AnnouncementCampaignTests(unittest.TestCase):
     @mock.patch('panel.adapters.xui.fetch_inbounds')
     @mock.patch('app.enqueue_refresh_job')
     @mock.patch('app.load_snapshot_from_redis')
-    def test_targets_lists_servers_and_inbounds_without_clients_or_panel_calls(
+    def test_server_inbounds_lists_servers_without_clients_or_panel_calls(
             self, load_snapshot, enqueue, fetch_panel):
         GLOBAL_SERVER_DATA['inbounds'][0].update(remark='Main', protocol='vless', port=443)
-        response = self._client().get('/api/announcements/targets')
+        response = self._client().get('/api/servers/inbounds')
 
         self.assertEqual(200, response.status_code)
         self.assertEqual('no-store', response.headers['Cache-Control'])
@@ -651,26 +651,23 @@ class AnnouncementCampaignTests(unittest.TestCase):
         enqueue.assert_not_called()
         fetch_panel.assert_not_called()
 
-    def test_targets_requires_content_permission(self):
-        response = self._client(self._reseller()).get('/api/announcements/targets')
-        self.assertEqual(403, response.status_code)
+    def test_server_inbounds_requires_login(self):
+        response = app.test_client().get('/api/servers/inbounds')
+        self.assertEqual(401, response.status_code)
 
     @mock.patch('app.load_snapshot_from_redis')
-    def test_targets_follows_reseller_server_and_inbound_access(self, load_snapshot):
+    def test_server_inbounds_follows_reseller_server_and_inbound_access(self, load_snapshot):
         hidden_server = Server(name='Other', host='https://other.test', username='u', password='p')
         db.session.add(hidden_server)
         db.session.commit()
         reseller = self._reseller(allowed_servers=json.dumps(
             [{'server_id': self.server.id, 'inbounds': [11]}]))
-        db.session.add(AdminPermission(
-            admin_id=reseller.id, permission='content.manage', allowed=True))
-        db.session.commit()
         GLOBAL_SERVER_DATA['inbounds'] += [
             {'id': 12, 'server_id': self.server.id, 'clients': []},
             {'id': 21, 'server_id': hidden_server.id, 'clients': []},
         ]
 
-        servers = self._client(reseller).get('/api/announcements/targets').get_json()['servers']
+        servers = self._client(reseller).get('/api/servers/inbounds').get_json()['servers']
 
         self.assertEqual([self.server.id], [server['id'] for server in servers])
         self.assertEqual([11], [inbound['id'] for inbound in servers[0]['inbounds']])
