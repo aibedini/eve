@@ -1,7 +1,7 @@
 # 3x-ui Endpoint Registry
 
 > Reference for the 3x-ui panel API endpoints used by EVE, plus routes added
-> through v3.12.0. Methods below describe the v3.12.0 contract unless marked
+> through v3.13.0. Methods below describe the v3.13.0 contract unless marked
 > legacy.
 > Used by EVE's version-aware routing (`panel/services/panel_capabilities.py`,
 > `panel/services/xui_compat.py`, `panel/adapters/xui.py`).
@@ -21,7 +21,8 @@
 | 3.10 | v3.10.0 – v3.10.x | MASQUE and XDRIVE; existing panel API routes retained |
 | 3.11 | v3.11.0 – v3.11.x | Per-client host rules, subId lookup, kernel AmneziaWG readiness |
 | 3.12 | v3.12.0 – v3.12.x | Existing EVE contracts retained. Adds MCP, multi-device WireGuard, traffic snapshots and node controls. |
-| 3.13+ | v3.13.0+ | Baseline profile and runtime probe pending compatibility review |
+| 3.13 | v3.13.0 – v3.13.x | Existing EVE contracts retained. Client writes report per-node results; adds inbound move, shared node routing and OpenVPN operations. |
+| 3.14+ | v3.14.0+ | Baseline profile and runtime probe pending compatibility review |
 
 ## Authentication
 
@@ -182,6 +183,44 @@ over REST. EVE integrates with the panel over REST today.
 See [MCP tool registration](https://github.com/MHSanaei/3x-ui/blob/v3.12.0/internal/web/mcp/tools.go)
 and [route and scope enforcement](https://github.com/MHSanaei/3x-ui/blob/v3.12.0/internal/web/controller/api.go).
 
+### Additional operations in v3.13.0
+
+[The tagged OpenAPI document](https://github.com/MHSanaei/3x-ui/blob/v3.13.0/docs/public/openapi.json)
+declares 268 method/path pairs, including 254 under `/panel/api`. Compared with
+v3.12.0 it adds the 44 pairs below and removes none. Paths are relative to
+`/panel/api`. **Not for EVE** marks the node-to-node protocol, which EVE must
+never call. EVE adopts none of these operations.
+
+| Area | Added method and path |
+|------|-----------------------|
+| Client lookup and lists | `GET /clients/detachCandidates`, `POST /clients/detachCandidates/freeze`, `GET /clients/bulkDetach/{id}`, `GET /clients/unattachedAudit`, `GET /clients/userSuggestions`, `POST /clients/subLinks/lookup`, `GET /clients/groups/clientPage`, `GET /clients/groups/subLinks/export` |
+| Client node protocol (**Not for EVE**) | `DELETE /clients/del`, `POST /clients/retireReplica` |
+| Inbound reads and editor | `GET /inbounds/catalog`, `GET /inbounds/summary`, `GET /inbounds/{id}/clients`, `GET /inbounds/{id}/info`, `GET /inbounds/{id}/mixedLinks`, `GET /inbounds/{id}/peerExport`, `POST /inbounds/checkTag` |
+| Inbound move | `POST /inbounds/move/{id}/preview`, `POST /inbounds/move/{id}/reserve`, `GET /inbounds/move/{id}/status`, `POST /inbounds/move/enroll/{id}`, `POST /inbounds/move/operation/{operation}/start`, `POST /inbounds/move/operation/{operation}/cancel`, `POST /inbounds/move/operation/{operation}/recover` |
+| Inbound move peer protocol (**Not for EVE**) | `GET /inboundMovePeer/identity`, `POST /inboundMovePeer/apply`, `POST /inboundMovePeer/enroll`, `POST /inboundMovePeer/preflight`, `POST /inboundMovePeer/recoveryStatus`, `POST /inboundMovePeer/reserve`, `POST /inboundMovePeer/status` |
+| Other node protocol (**Not for EVE**) | `POST /inbounds/{id}/guardedRemark`, `POST /server/dropDepletedSessions`, `POST /xray/masterRouting`, `POST /xray/masterRouting/remove` |
+| Nodes and shared routing | `GET /nodes/overview`, `GET /nodes/routing`, `POST /nodes/routing`, `GET /xray/masterRouting` |
+| Outbounds and OpenVPN | `POST /xray/parseOutboundLink`, `POST /xray/openvpnPreflight`, `GET /xray/openvpnStatus`, `POST /xray/reconnectOpenVPN` |
+| MCP | `GET /mcp` (always 405) |
+
+#### Node results on client writes
+
+Client `add`, `update`, `del`, `attach`, `detach` and `bulk*` return
+`obj = {nodePending?, nodeResults?: [{nodeId, status, reason?}], deleteOutcome?,
+deletePendingReason?}`, also with `success: false`; `obj` is null when no node is
+involved (`internal/web/service/client_node_apply.go`). `status` is `applied`,
+`pending` or `failed`. `nodePending` describes this write (`timeout`, `busy`,
+`push_failed`, `deferred`, `downstream_pending`), not merely an offline node.
+EVE parses `nodeResults` in `classify_mutation_result`: any `pending` row marks
+the write pending, and `failed` rows are trace evidence only because the
+membership read-back stays the authority. EVE does not read `deleteOutcome`.
+
+Other behaviour changes: a logged-out browser-style `/panel/*` request answers
+401 with HTML instead of 307 (`/panel/api` auth is unchanged), and WebSocket
+`traffic.activeInbounds` values may be null or contain the tag `"\u0000"`
+(partial report), which EVE drops. `trafficSnapshot` gains optional query modes;
+EVE sends only `revision` and still receives the v1 shape.
+
 ### Subscription (all versions)
 
 | Method | Path | Since | Notes |
@@ -224,7 +263,7 @@ The JSON body for `/panel/api/clients/update/:email` and the response from
 |-------|---------------|
 | `limitHwid` | Added in v3.7. Controls hardware-ID-based device limiting. |
 | `reset` / `resetDay` | Panel-side lifecycle automation. When non-zero, the panel resets traffic on a schedule. EVE detects and warns about this. |
-| `nodePending` | Present in the update *response* from v3.3.1+. Indicates the config change is queued for Xray restart. |
+| `nodePending` | Present in the update *response* from v3.3.1+. Indicates the config change is queued for Xray restart. From v3.13 see node results above. |
 | `inboundIds` | Array for multi-inbound clients (v3.5+ attach/detach). |
 
 ## EVE's version-aware routing
@@ -239,8 +278,8 @@ EVE maps each detected panel version to a `RenewStrategy` (see
 | `V3_NODE_PENDING` | v3.3.1 – v3.4.0 | `/panel/api/clients/*` | Update response has `nodePending` |
 | `V3_BULK_ENABLE` | v3.4.1 – v3.6 | `/panel/api/clients/*` | `bulkEnable`/`bulkAdjust` available |
 | `V3_SCOPED` | v3.7 | `/panel/api/clients/*` | Scoped tokens, `limitHwid` preservation |
-| `V3_CURRENT` | v3.8 – v3.12 | `/panel/api/clients/*` | Bearer 401, partial-write awareness |
-| `UNKNOWN_FUTURE` | v3.13+ | Probe-only | Uses only proven capabilities |
+| `V3_CURRENT` | v3.8 – v3.13 | `/panel/api/clients/*` | Bearer 401, partial-write awareness |
+| `UNKNOWN_FUTURE` | v3.14+ | Probe-only | Uses only proven capabilities |
 | `BLOCKED` | Any | None | Auth/scope/transport failure; no mutation allowed |
 
 ### Evidence discipline
@@ -256,7 +295,7 @@ Eve recognizes the archive by its `PGDMP` header and saves it as `.dump`.
 This is a source audit of registered routes. Verification against running
 panels is needed to establish behavior for individual builds and configurations.
 
-The `KNOWN_BEHAVIOUR_CEILING` in `panel_capabilities.py` is `(3, 12)`.
+The `KNOWN_BEHAVIOUR_CEILING` in `panel_capabilities.py` is `(3, 13)`.
 Versions above this ceiling **never inherit** the newest certified profile.
 They start with baseline capabilities and only gain features that the runtime
 probe proves exist. This prevents silent breakage when a new 3x-ui version
@@ -264,7 +303,7 @@ changes or removes an endpoint.
 
 ### Certified families
 
-Families `(3, 7)` through `(3, 12)` carry explicit profiles in `xui_compat.py`.
+Families `(3, 7)` through `(3, 13)` carry explicit profiles in `xui_compat.py`.
 Families `(3, 1)` through `(3, 6)`
 use the baseline profile, which is proven-correct legacy behaviour.
 

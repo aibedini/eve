@@ -1560,7 +1560,7 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
                 'message': {'chat': {'id': 70010, 'type': 'private'}},
             }})
             self.assertEqual(pending_again.status, 'cancelled')
-            self.assertIn(f'#{pending_again.id}', api.messages[-1]['text'])
+            self.assertEqual(api.messages[-1]['text'], COPY['fa']['order_cancelled'])
         finally:
             GLOBAL_SERVER_DATA['inbounds'] = previous_inbounds
 
@@ -2641,6 +2641,10 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
 
         class FakeResponse:
             status_code = 503
+
+            def json(self):
+                # No status.queueAccepting: the unpaired-gateway answer.
+                return {'ready': False}
 
         with patch('app.requests.get', return_value=FakeResponse()) as get, \
              patch('app._send_sms_via_gmweb') as send, \

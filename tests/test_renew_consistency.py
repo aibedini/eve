@@ -885,6 +885,57 @@ class RenewConsistencyTests(unittest.TestCase):
         self.assertEqual(Transaction.query.filter_by(client_email=EMAIL).count(), 1)
         self.assertTrue(self.sms_fired(), 'node synchronization must not delay dispatch')
 
+    def _renew_pending_with_usage(self, *, cap=5 * GB, **payload):
+        """A 5 GB account with 1+1 GB used, renewed while activation stays pending."""
+        expiry = int(time.time() * 1000) + 5 * 86400000
+        self._seed_cache(cap=cap, up=GB, down=GB, expiry=expiry, age_seconds=0)
+        self.panel.cap, self.panel.up, self.panel.down = cap, GB, GB
+        self.panel.expiry = expiry
+        _status, result = self._renew_response(volume=20, days=30, reset_traffic=False,
+                                               **payload)
+        self.assertTrue(result.get('success'), result)
+        self.assertEqual(result.get('final_state'), 'CONFIG_APPLIED_ACTIVATION_PENDING')
+        return result, expiry + 30 * 86400000
+
+    def _assert_cached_numbers(self, *, total, expiry):
+        row = self._cached_row()
+        self.assertEqual(row['raw_client']['totalGB'], total)
+        self.assertEqual(row['raw_client']['expiryTime'], expiry)
+        self.assertEqual((row['up'], row['down']), (GB, GB))
+
+    def test_g2_a_node_pending_renewal_writes_the_read_back_numbers(self):
+        """Pending is not unknown: the cache must not turn into Unlimited/0 usage."""
+        self.node_pending = True
+
+        payload, expiry = self._renew_pending_with_usage(operation_id='renew-op-node-cache')
+
+        self._assert_cached_numbers(total=25 * GB, expiry=expiry)
+        state = self._client_state(payload)
+        self.assertEqual(state['total_bytes'], 25 * GB)
+        self.assertEqual(state['expiry_time'], expiry)
+        self.assertEqual((state['used_up'], state['used_down']), (GB, GB))
+
+    def test_g3_a_disabled_membership_renewal_is_cached_as_disabled(self):
+        self.membership_ids = [INBOUND_ID, 24]
+        self.membership_enable = {24: False}
+
+        payload, expiry = self._renew_pending_with_usage(operation_id='renew-op-member-cache')
+
+        self._assert_cached_numbers(total=25 * GB, expiry=expiry)
+        self.assertFalse(self._cached_row()['raw_client']['enable'])
+        state = self._client_state(payload)
+        self.assertFalse(state['enable'])
+        self.assertNotEqual(state['service_state'], 'active')
+
+    def test_g4_a_pending_unlimited_renewal_still_writes_zero(self):
+        self.node_pending = True
+
+        payload, expiry = self._renew_pending_with_usage(cap=0,
+                                                         operation_id='renew-op-unlimited')
+
+        self._assert_cached_numbers(total=0, expiry=expiry)
+        self.assertEqual(self._client_state(payload)['total_bytes'], 0)
+
     def test_h_a_fully_converged_renewal_still_succeeds(self):
         """The control: every layer agreeing must still renew, charge and return 200."""
         _row, _revision = self._seed_cache(cap=5 * GB, up=0, down=0, age_seconds=0)

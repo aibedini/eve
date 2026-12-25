@@ -590,12 +590,39 @@ def _v3_node_pending(payload) -> bool:
     return bool(obj.get('nodePending') is True)
 
 
+_NODE_APPLY_STATUSES = ('applied', 'pending', 'failed')
+
+
+def _v3_node_results(payload) -> list:
+    """``obj.nodeResults`` (3x-ui 3.13+): what this write did on each node.
+
+    Evidence only: a ``failed`` row does not change the verdict, the membership
+    read-back stays the authority. Malformed rows are dropped.
+    """
+    obj = payload.get('obj') if isinstance(payload, dict) else None
+    rows = obj.get('nodeResults') if isinstance(obj, dict) else None
+    results = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or row.get('status') not in _NODE_APPLY_STATUSES:
+            continue
+        if type(row.get('nodeId')) is not int:  # bool is not a node id
+            continue
+        item = {'nodeId': row['nodeId'], 'status': row['status']}
+        if isinstance(row.get('reason'), str) and row['reason']:
+            item['reason'] = row['reason'][:80]
+        results.append(item)
+        if len(results) >= 64:
+            break
+    return results
+
+
 @dataclass
 class PanelMutationResult:
     """What one panel write actually did, as opposed to what it returned.
 
     ``transport_ok`` is "the panel answered"; ``panel_success`` is "the panel said
     it succeeded"; ``node_pending`` is "its node has not caught up yet";
+    ``node_results`` is the per-node outcome of this write, when reported;
     ``skipped`` carries the upstream per-email skip list; ``partially_applied`` is
     set when a failure may still have committed part of the change.
     """
@@ -603,6 +630,7 @@ class PanelMutationResult:
     transport_ok: bool = False
     panel_success: bool = False
     node_pending: bool = False
+    node_results: list = field(default_factory=list)
     skipped: list = field(default_factory=list)
     partially_applied: bool = False
     need_restart: bool = False
@@ -622,6 +650,7 @@ class PanelMutationResult:
             'http_status': self.http_status,
             'panel_success': self.panel_success,
             'node_pending': self.node_pending,
+            'node_results': [dict(row) for row in self.node_results],
             'skipped': [str(item)[:120] for item in (self.skipped or [])],
             'partially_applied': self.partially_applied,
             'need_restart': self.need_restart,
@@ -635,6 +664,10 @@ def classify_mutation_result(ok, response=None, error=None, *,
     result = PanelMutationResult(transport_ok=bool(response is not None) or bool(ok),
                                  response=response if isinstance(response, dict) else None)
     result.http_status = response.get('_eve_http_status') if isinstance(response, dict) else None
+    # 3.13 reports node outcomes on success:false too, so read them first.
+    result.node_results = _v3_node_results(response)
+    result.node_pending = (_v3_node_pending(response)
+                           or any(row['status'] == 'pending' for row in result.node_results))
     if not ok:
         result.error = str(error or 'panel write failed')[:500]
         result.panel_success = False
@@ -649,7 +682,6 @@ def classify_mutation_result(ok, response=None, error=None, *,
         result.skipped = [item for item in skipped]
         if result.skipped:
             result.error = 'panel skipped the requested client'
-    result.node_pending = _v3_node_pending(response)
     result.need_restart = bool(isinstance(obj, dict) and obj.get('needRestart') is True)
     # ``success`` is the panel's own verdict; a 200 with success=false is a failure.
     if isinstance(response, dict) and response.get('success') is False:

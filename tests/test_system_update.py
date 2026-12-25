@@ -429,18 +429,23 @@ class DomainSslUpdatePersistenceTest(unittest.TestCase):
         )
 
     def test_renew_progress_copy_is_localized_and_hides_internal_cleanup(self):
-        dashboard = (Path(__file__).parents[1] / 'static' / 'dashboard.js').read_text(
-            encoding='utf-8',
-        )
+        static = Path(__file__).parents[1] / 'static'
+        dashboard = (static / 'dashboard.js').read_text(encoding='utf-8')
         renew_fn = dashboard.split('async function submitRenewal() {', 1)[1].split(
             '\n    function showCreditAwareError', 1,
         )[0]
+        progress = (static / 'renew-progress.js').read_text(encoding='utf-8')
 
-        self.assertIn('اتصال به پنل…', renew_fn)
-        self.assertIn('Connecting to panel…', renew_fn)
-        self.assertIn("const renewProgressIsFa = RENEW_LANG === 'fa'", renew_fn)
-        self.assertNotIn('پاک‌سازی', renew_fn)
-        self.assertNotIn('cleanup', renew_fn.lower())
+        # submitRenewal hands the dialog to renew-progress.js, which owns the copy.
+        self.assertIn('window.EveRenewals.begin(', renew_fn)
+        self.assertIn("const fa = root.dataset.renewLang === 'fa';", progress)
+        self.assertIn('[fa ? 1 : 0]', progress)
+        self.assertIn("submitting: ['Submitting renewal', 'در حال ثبت درخواست تمدید']", progress)
+        self.assertIn("updating: ['Applying renewal', 'در حال اعمال تمدید']", progress)
+        self.assertIn("verifying: ['Confirming renewal', 'در حال تأیید تمدید']", progress)
+        for source in (renew_fn, progress):
+            for wording in ('پاک‌سازی', 'پاکسازی', 'cleanup', 'clean up', 'cleaning'):
+                self.assertNotIn(wording, source.lower())
 
 
 if __name__ == '__main__':

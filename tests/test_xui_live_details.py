@@ -33,6 +33,13 @@ class LiveDetailsTests(unittest.TestCase):
         self.assertFalse(accounts[1]['online'])
         self.assertNotIn('upload_bytes', accounts[1])
 
+    def test_active_inbounds_drop_null_lists_and_the_partial_report_tag(self):
+        live = details.LiveDetails(9)
+        live.traffic({'activeInbounds': {'a': None, 'b': ['in-1', '\x00'], 'c': ['\x00']}},
+                     set(), 100)
+        self.assertEqual(live.parts['active_inbounds']['rows'],
+                         [{'node': 'b', 'tags': ['in-1']}])
+
     def test_incident_is_one_notification_per_outage_and_recovery(self):
         live = details.LiveDetails(9)
         queue = Queue()

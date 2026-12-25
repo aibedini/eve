@@ -113,8 +113,8 @@ class VersionMatrixTests(unittest.TestCase):
             caps_mod.select_renew_strategy(self._caps('3.8.5', route_proven=True)),
             caps_mod.RenewStrategy.V3_CURRENT)
 
-    def test_3_9_through_3_12_use_current_renewal_contract(self):
-        for version in ('3.9.0', '3.10.0', '3.11.0', '3.12.0'):
+    def test_3_9_through_3_13_use_current_renewal_contract(self):
+        for version in ('3.9.0', '3.10.0', '3.11.0', '3.12.0', '3.13.0'):
             caps = self._caps(version, route_proven=True)
             self.assertEqual(caps_mod.select_renew_strategy(caps),
                              caps_mod.RenewStrategy.V3_CURRENT)
@@ -123,8 +123,8 @@ class VersionMatrixTests(unittest.TestCase):
             self.assertTrue(caps.limit_hwid)
 
     def test_a_future_version_inherits_nothing(self):
-        # 3.13 is beyond the audited families and uses only proven primitives.
-        caps = self._caps('3.13.0', route_proven=True)
+        # 3.14 is beyond the audited families and uses only proven primitives.
+        caps = self._caps('3.14.0', route_proven=True)
         self.assertEqual(caps_mod.select_renew_strategy(caps),
                          caps_mod.RenewStrategy.UNKNOWN_FUTURE)
         self.assertFalse(caps.bulk_enable)
@@ -303,6 +303,44 @@ class MutationResultTests(unittest.TestCase):
         self.assertFalse(result.node_pending)
         self.assertTrue(result.ok)
 
+    def test_a_pending_node_row_marks_the_write_pending(self):
+        rows = [{'nodeId': 2, 'status': 'applied'},
+                {'nodeId': 7, 'status': 'pending', 'reason': 'timeout'}]
+        result = xui.classify_mutation_result(
+            True, {'success': True, 'obj': {'nodeResults': rows}})
+        self.assertTrue(result.ok)
+        self.assertTrue(result.node_pending)
+        self.assertEqual(result.as_dict()['node_results'], rows)
+
+    def test_a_failed_node_row_is_evidence_only(self):
+        result = xui.classify_mutation_result(True, {'success': True, 'obj': {
+            'nodeResults': [{'nodeId': 7, 'status': 'failed', 'reason': 'x' * 200}]}})
+        self.assertTrue(result.ok)
+        self.assertFalse(result.node_pending)
+        self.assertEqual(len(result.node_results[0]['reason']), 80)
+
+    def test_node_results_survive_a_failed_write(self):
+        result = xui.classify_mutation_result(False, {'success': False, 'obj': {
+            'nodePending': True,
+            'nodeResults': [{'nodeId': 7, 'status': 'pending'}]}}, 'boom')
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error, 'boom')
+        self.assertTrue(result.node_pending)
+        self.assertEqual(result.node_results, [{'nodeId': 7, 'status': 'pending'}])
+
+    def test_malformed_node_results_are_dropped(self):
+        for rows in (None, 'pending', {}, [None, 'x', {'nodeId': 1, 'status': 'odd'},
+                                           {'nodeId': True, 'status': 'pending'},
+                                           {'nodeId': '3', 'status': 'pending'}]):
+            result = xui.classify_mutation_result(
+                True, {'success': True, 'obj': {'nodeResults': rows}})
+            self.assertEqual(result.node_results, [], rows)
+            self.assertFalse(result.node_pending, rows)
+        many = [{'nodeId': i, 'status': 'applied'} for i in range(100)]
+        result = xui.classify_mutation_result(
+            True, {'success': True, 'obj': {'nodeResults': many}})
+        self.assertEqual(len(result.node_results), 64)
+
     def test_a_per_email_skip_is_a_failure(self):
         result = xui.classify_mutation_result(
             True, {'success': True, 'obj': {'skipped': [
@@ -326,7 +364,7 @@ class MutationResultTests(unittest.TestCase):
         summary = xui.classify_mutation_result(
             True, {'success': True, 'obj': {'nodePending': True}}).as_dict()
         self.assertEqual(set(summary), {'transport_ok', 'http_status', 'panel_success', 'node_pending',
-                                        'skipped', 'partially_applied', 'need_restart',
+                                        'node_results', 'skipped', 'partially_applied', 'need_restart',
                                         'error'})
 
 

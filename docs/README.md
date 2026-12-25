@@ -105,6 +105,7 @@ relative link does not resolve.
 - [BNQO ↔ eve Integration API Contract (Phase 1, normative)](bnqo/EVE_API_CONTRACT.md) - bnqo/EVE_API_CONTRACT.md
 - [BNQO ↔ eve Integration (Phase 1 implementation)](bnqo/EVE_INTEGRATION.md) - bnqo/EVE_INTEGRATION.md
 - [BNQO — Implementation Plan (Phase 0–6)](bnqo/IMPLEMENTATION_PLAN.md) - bnqo/IMPLEMENTATION_PLAN.md
+- [راه‌اندازی مرحله‌به‌مرحله پایش زنده مسیر](bnqo/LIVE_MONITORING_FA.md) - bnqo/LIVE_MONITORING_FA.md
 - [BNQO — Wire Protocol Design (Phase 0)](bnqo/PROTOCOL.md) - bnqo/PROTOCOL.md
 - [BNQO — Bidirectional Network Quality Observatory](bnqo/README.md) - bnqo/README.md
 - [BNQO — RFP Digest (normative requirements, condensed from RFC-001)](bnqo/RFP_DIGEST.md) - bnqo/RFP_DIGEST.md

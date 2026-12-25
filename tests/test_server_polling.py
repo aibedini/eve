@@ -254,6 +254,8 @@ class PeriodicCycleGateTests(unittest.TestCase):
     def setUpClass(cls):
         cls.ctx = app.app_context()
         cls.ctx.push()
+        # The database is shared with earlier modules; a leftover server would be polled too.
+        db.drop_all()
         db.create_all()
 
     @classmethod

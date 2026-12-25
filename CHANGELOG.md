@@ -1,5 +1,21 @@
 ﻿# Changelog - Eve
 
+## [2.26.1] - 2026-12-26
+
+### Added
+
+- Certified 3x-ui 3.13. Per-node results of client writes are recorded in the renewal trace, and a node still pending keeps the renewal in activation.
+
+### Fixed
+
+- A renewal that is applied but still activating no longer shows the account as Unlimited with zero usage; the dashboard keeps the limit, expiry and usage read back from the panel.
+- Opening "my services" in the Telegram bot no longer fails with an error.
+- The partial-report marker 3x-ui 3.13 puts in active inbound tags is no longer shown as a tag.
+
+### Security
+
+- Updated Pillow to 13.0.0, Brotli to 1.2.1 and certifi to 2026.11.20. Pillow 13 requires Python 3.11 or newer.
+
 ## [2.26.0] - 2026-12-26
 
 ### Fixed
