@@ -5274,7 +5274,7 @@
             <div class="filter-item" data-onclick="selectServerPick(${s.id})">
                 <span style="font-family:monospace; color:var(--text-secondary);">#${s.id}</span>
                 <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(s.name)}</span>
-                ${(s.supports_v3_clients || s.has_api_token) ? '<span style="margin-left:auto; font-size:0.66rem; color:#4ade80; border:1px solid rgba(74,222,128,0.4); border-radius:6px; padding:1px 5px;">v3</span>' : ''}
+                ${_serverIsV3(s.id) ? '<span style="margin-left:auto; font-size:0.66rem; color:#4ade80; border:1px solid rgba(74,222,128,0.4); border-radius:6px; padding:1px 5px;">v3</span>' : ''}
             </div>`).join('') || '<div style="padding:10px; color:var(--text-secondary); text-align:center;">' + _t('No servers') + '</div>';
         document.getElementById('server-pick-label').textContent = _t('Select Server');
     }
@@ -5295,9 +5295,19 @@
 
     // v3 servers only: render a checkbox list so a client can be assigned to many
     // inbounds at once. Hidden entirely for legacy panels (one inbound per client).
+    // allServers is read once per page load, often before the web process knows the
+    // generation; the polled status list carries what the background process saw.
+    // Remembered so a later 'unknown' never flips an already drawn layout.
+    const _knownApiGeneration = new Map(); // serverId -> 'v3' | 'legacy'
     function _serverIsV3(serverId) {
-        const s = (allServers || []).find(x => String(x.id) === String(serverId));
-        return !!(s && (s.supports_v3_clients || s.has_api_token));
+        const sid = String(serverId);
+        const s = (allServers || []).find(x => String(x.id) === sid);
+        if (s && s.has_api_token) return true;
+        const status = (serverStatuses || []).find(x => String(x.server_id) === sid);
+        const latest = status && status.client_api_generation;
+        if (latest === 'v3' || latest === 'legacy') _knownApiGeneration.set(sid, latest);
+        const known = _knownApiGeneration.get(sid);
+        return known ? known === 'v3' : !!(s && s.supports_v3_clients);
     }
     function _renderAddInboundMulti(serverId, inbounds) {
         const wrap = document.getElementById('add-client-inbound-multi');

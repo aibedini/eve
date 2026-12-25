@@ -411,3 +411,60 @@ test('a queued operation is polled every second while the watch is young', () =>
     assert.equal(next(5000, 1000, 1), 1000);
     assert.equal(next(5000, 90000, 1), 4000);
 });
+
+// A v3 cookie-login server: GET /api/servers was answered before the web process
+// had any capability evidence, so only the status list knows the generation.
+function v3Fixture(supports = false, token = false) {
+    const f = fixture();
+    const run = code => vm.runInContext(code, f.sandbox);
+    run(`allServers = [{ id: 7, name: 'panel', supports_v3_clients: ${supports}, has_api_token: ${token} }];`);
+    const status = generation => run(`serverStatuses = ${generation === undefined ? '[]'
+        : JSON.stringify([{ server_id: 7, client_api_generation: generation }])};`);
+    return { f, run, status, isV3: () => run('_serverIsV3("7")') };
+}
+
+test('snapshot generation makes a server v3 and search shows one card per client', () => {
+    const { run, status, isV3 } = v3Fixture();
+    status('v3');
+    assert.equal(isV3(), true);
+    const html = run(`
+        _buildV3ServerCard = (sid, inbounds) => ({ html: 'v3:' + sid + ':' + inbounds.length + ';' });
+        _searchInboundCardShell = (inbound, key) => 'legacy:' + key + ';';
+        _serverSyncHtml = () => '';
+        mountExpandedCards = applyBulkSelectionToDOM = updateBulkUI = () => {};
+        reconcileDashboardCards = value => { globalThis.painted = value; };
+        updateInboundsFiltered([1, 2, 3].map(id => ({ server_id: 7, inbound_id: id,
+            inbound: { remark: 'in' + id, protocol: 'vless', port: id, enable: true },
+            client: { email: 'a@x' } })));
+        globalThis.painted`);
+    assert.equal(html, 'v3:7:3;');
+});
+
+test('unknown or missing status never flips a known v3 layout; legacy does', () => {
+    const { status, isV3 } = v3Fixture();
+    status('v3');
+    assert.equal(isV3(), true);
+    status('unknown');
+    assert.equal(isV3(), true);
+    status(undefined);
+    assert.equal(isV3(), true);
+    status('legacy');
+    assert.equal(isV3(), false);
+    status('unknown');
+    assert.equal(isV3(), false);
+});
+
+test('without status evidence the server list decides, and an API token always wins', () => {
+    for (const supports of [true, false]) {
+        const { status, isV3 } = v3Fixture(supports);
+        assert.equal(isV3(), supports);
+        status('unknown');
+        assert.equal(isV3(), supports);
+    }
+    const stale = v3Fixture(true);
+    stale.status('legacy');
+    assert.equal(stale.isV3(), false);
+    const token = v3Fixture(false, true);
+    token.status('legacy');
+    assert.equal(token.isV3(), true);
+});

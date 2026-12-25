@@ -1,6 +1,6 @@
 ﻿# Changelog - Eve
 
-## [2.26.2] - 2026-12-26
+## [2.27.1] - 2026-12-26
 
 ### Fixed
 
@@ -17,6 +17,13 @@
 - Renewal timing now records how long the job waited in the queue (`queue_wait_ms`) and how long the cache update took (`cache_patch_ms`). The slow-renewal log counts the wait and no longer contains the account email.
 - A queued account operation starts at once when the panel runs web and background in separate processes: the request now wakes the queue dispatcher over Redis. Polling remains as the fallback.
 - The dashboard now learns the result of a queued account operation within about a second while the operation is less than a minute old and at most five are being watched.
+
+## [2.27.0] - 2026-12-26
+
+### Fixed
+
+- On a 3x-ui v3 panel without an API token, the dashboard could show one client once per inbound until the page was reloaded. The layout now follows the panel generation the background service reports with every refresh, and a temporary "unknown" no longer changes it.
+- The v3 badge in the Add Client server list follows the same rule.
 
 ## [2.26.1] - 2026-12-26
 
