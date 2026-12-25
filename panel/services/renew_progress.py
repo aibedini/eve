@@ -84,7 +84,7 @@ def sms_progress(operation, row=None):
     }
 
 
-def snapshot(operation, sms_log=None, *, detail=True):
+def snapshot(operation, sms_log=None, *, detail=True, viewer_id=None):
     result = operation_response(operation)
     context = operation_context(operation)
     verify = result.get('verify') if isinstance(result.get('verify'), dict) else {}
@@ -142,4 +142,21 @@ def snapshot(operation, sms_log=None, *, detail=True):
                     tpl_vars=result.get('tpl_vars') if confirmed else None,
                     trace_id=result.get('trace_id') or context.get('renewal_trace_id'),
                     timing=result.get('timing') or {}, error=operation.error)
+    mine = viewer_id is None or operation.admin_id == viewer_id
+    view['mine'] = mine
+    if not mine:
+        _redact_foreign(view, operation, viewer_id)
     return view
+
+
+def _redact_foreign(view, operation, viewer_id):
+    """Another admin's work on a reseller's account: status only, no actions or internals."""
+    view.update(revocable=False, repairable=False, undo_block=None,
+                amount=operation.amount if operation.billing_admin_id == viewer_id else None)
+    sms = view['sms']
+    # `registered` keeps the progress stage right without exposing the gateway id.
+    sms.update(retryable=False, registered=bool(sms['request_id']), request_id=None,
+               gateway_state=None, gateway_stage=None,
+               reason=str(sms['reason']).split(':')[0] if sms['reason'] else None)
+    if 'error' in view:
+        view.update(trace_id=None, timing={}, error=None)

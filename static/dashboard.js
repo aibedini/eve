@@ -4687,6 +4687,7 @@
 
     function openAddClientModal() {
         window._addClientOperationId = clientJobId();
+        setAddClientStatus('');
         const addButton = document.querySelector('#add-client-modal .btn-primary');
         addButton.disabled = false;
         if (addButton.dataset.originalText) addButton.innerText = addButton.dataset.originalText;
@@ -5617,6 +5618,22 @@
         document.getElementById('add-client-modal').classList.add('hidden');
     }
 
+    function setAddClientStatus(text, tone) {
+        const line = document.getElementById('add-client-status');
+        line.textContent = text;
+        line.classList.toggle('hidden', !text);
+        line.classList.toggle('field-note-warn', tone === 'warn');
+    }
+
+    // True when the panel may hold the account even though no success came back.
+    // Otherwise the ledger has refunded and closed the attempt, whatever its status.
+    function addClientOutcomeUnknown(data, status) {
+        if (data.outcome_unknown === true) return true;
+        if (data.code) return ['client_job_uncertain', 'operation_in_progress'].includes(data.code);
+        // 409 without a code: this id already belongs to a different submission.
+        return status === 409;
+    }
+
     async function submitAddClient() {
         const btn = document.querySelector('#add-client-modal .btn-primary');
         if (btn.disabled) return;
@@ -5681,26 +5698,45 @@
         const isCurrent = () => window._addClientOperationId === payload.operation_id;
         btn.disabled = true;
         btn.innerText = _t('Processing...');
+        setAddClientStatus('');
+
+        // The form stays filled in. Only an outcome known to have created nothing
+        // gets a new operation id; otherwise a retry must reuse this one.
+        const showFailure = (message, unknown) => {
+            if (!isCurrent()) return;
+            const check = _t('Check the account before trying again.');
+            setAddClientStatus(unknown ? `${message} ${check}` : message, 'warn');
+            btn.disabled = false;
+            btn.innerText = originalText;
+            if (!unknown) window._addClientOperationId = clientJobId();
+        };
 
         try {
             const response = await submitClientJob(
                 `/api/client/${inboundData.server_id}/${inboundData.inbound_id}/add`,
-                payload, payload.operation_id, email, () => {
-                    if (isCurrent()) closeAddClientModal();
+                payload, payload.operation_id, email, null, state => {
+                    if (!isCurrent()) return;
+                    const progress = state === 'running'
+                        ? _t('Creating the account on the server…') : _t('Queued. Waiting to start.');
+                    const hint = _t('You can close this window; creation continues in the background.');
+                    setAddClientStatus(`${progress} ${hint}`);
                 });
 
             let data = null;
+            let unreadable = false;
             try {
                 data = await response.json();
             } catch (_) {
+                unreadable = true;
                 let rawText = '';
                 try { rawText = await response.text(); } catch (__) {}
                 const preview = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
                 data = { success: false, error: _t('Server error (HTTP {v1}){v2}', {v1: response.status, v2: preview ? ': ' + preview : ''}) };
             }
 
-            if (data.code === 'client_job_cancelled') return;
-            if (data.success) {
+            if (data.code === 'client_job_cancelled') {
+                showFailure(_t('The request was cancelled.'), false);
+            } else if (data.success) {
                 showToast(_t('Client created successfully'));
 
                 // Instantly update local last-user cache so the next
@@ -5731,19 +5767,26 @@
             } else if (data.code === 'pricing_changed') {
                 if (isCurrent()) {
                     document.getElementById('add-client-modal').classList.remove('hidden');
-                    btn.disabled = false;
-                    btn.innerText = originalText;
-                    window._addClientOperationId = clientJobId();
+                    showFailure(_t('Review the updated price before confirming.'), false);
                     if (usePackage) loadPackages(true);
                     else calculateCustomPrice();
                 }
                 showToast(_t('Review the updated price before confirming.'), 'error');
             } else {
-                showCreditAwareError(data.error || 'Error creating client',
-                    Number(response.headers.get('X-Eve-Status')) || response.status);
+                const status = Number(response.headers.get('X-Eve-Status')) || response.status;
+                const message = data.error || _t('Error creating client');
+                // The interrupted-job message already asks to check the account.
+                if (data.code === 'client_job_uncertain' && isCurrent()) {
+                    setAddClientStatus(message, 'warn');
+                } else {
+                    showFailure(message, unreadable || addClientOutcomeUnknown(data, status));
+                }
+                showCreditAwareError(message, status);
             }
         } catch (error) {
-            showToast(_t('Error:') + (error.message || 'Connection failed'), 'error');
+            const message = _t('Error:') + (error.message || 'Connection failed');
+            showFailure(message, true);
+            showToast(message, 'error');
         } finally {
             if (isCurrent()) {
                 btn.disabled = false;

@@ -19,7 +19,7 @@ import sqlalchemy as sa  # noqa: E402
 from alembic.migration import MigrationContext  # noqa: E402
 from alembic.operations import Operations  # noqa: E402
 from app import app, db  # noqa: E402
-from panel.models import Admin, ClientOperation, RenewalEvent, Server  # noqa: E402
+from panel.models import Admin, ClientOperation, ClientOwnership, RenewalEvent, Server  # noqa: E402
 from panel.services import client_mutation_queue as queue  # noqa: E402
 
 
@@ -125,6 +125,57 @@ class ClientMutationQueueTests(unittest.TestCase):
         self.assertEqual(finished['finished_jobs'][0]['email'], 'user2')
         self.assertEqual(finished['finished_jobs'][0]['state'], 'done')
         self.assertNotIn('private', str(finished))
+
+    def test_reseller_reads_but_cannot_control_admin_jobs_on_owned_accounts(self):
+        with app.app_context():
+            reseller = Admin(username='queue-shop', password_hash='unused', role='reseller',
+                             enabled=True, created_at=queue._now() - timedelta(days=2))
+            db.session.add(reseller)
+            db.session.commit()
+            reseller_id = reseller.id
+            db.session.add(ClientOwnership(reseller_id=reseller_id, server_id=7, inbound_id=1,
+                                           client_email='Owned',
+                                           created_at=queue._now() - timedelta(days=1)))
+            db.session.add(ClientOperation(
+                idempotency_key='purchase-for-shop', request_hash='unused', action='add_client',
+                admin_id=self.actors[0], billing_admin_id=reseller_id, server_id=7, inbound_id=1,
+                client_email='owned', state='completed', amount=50))
+            db.session.commit()
+        shop = self.login(reseller_id)
+        url = '/api/client-operations/renewals'
+        try:
+            self.assertEqual(self.enqueue(1, 'owned', action='edit').status_code, 202)
+            self.assertEqual(self.enqueue(2, 'unowned', action='edit').status_code, 202)
+            self.assertEqual(self.enqueue(3, 'owned').status_code, 202)
+            self.assertEqual(self.enqueue(4, 'owned', action='add',
+                                          payload={'email': 'owned'}).status_code, 202)
+            data = shop.get(url).get_json()
+            self.assertEqual(sorted((job['job_id'], job['mine']) for job in data['active_jobs']),
+                             [('client-operation-1', False), ('client-operation-3', False)])
+            self.assertEqual([(job['job_id'], job['mine'], job['revocable'])
+                              for job in data['finished_jobs']], [('purchase-for-shop', False, False)])
+            self.assertEqual(shop.get('/api/client-jobs').get_json()['jobs'], [])
+            for path, method in (('/api/client-jobs/client-operation-3/cancel', shop.post),
+                                 ('/api/client-jobs/client-operation-3', shop.get),
+                                 ('/api/client-operations/purchase-for-shop/revoke', shop.post)):
+                response = method(path)
+                self.assertEqual(int(response.headers.get('X-Eve-Status', response.status_code)), 404, path)
+            with app.app_context():
+                for job in queue.Job.query.all():
+                    queue._complete(job, 200, {'success': True, 'copy_text': 'private'})
+            finished = shop.get(url).get_json()['finished_jobs']
+            self.assertEqual(sorted((job['job_id'], job['mine']) for job in finished),
+                             [('client-operation-1', False), ('client-operation-3', False),
+                              ('purchase-for-shop', False)])
+            self.assertNotIn('private', str(finished))
+            boss = self.clients[0].get(url).get_json()['finished_jobs']
+            self.assertEqual(len(boss), 5)
+            self.assertTrue(all(job['mine'] for job in boss))
+        finally:
+            with app.app_context():
+                ClientOwnership.query.filter_by(reseller_id=reseller_id).delete()
+                Admin.query.filter_by(id=reseller_id).delete()
+                db.session.commit()
 
     def test_owner_can_cancel_queued_add_but_cannot_cancel_running_renewal(self):
         self.assertEqual(self.enqueue(1, 'new', action='add', payload={'email': 'new'}).status_code, 202)

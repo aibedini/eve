@@ -362,7 +362,7 @@ def fail_client_operation(operation, error, response=None, *, uncertain=False):
 
 def install_client_operation_response_guard(operation):
     """Finalize abandoned route exits without requiring every return to clean up."""
-    from flask import after_this_request
+    from flask import after_this_request, current_app
 
     operation_id = operation.id
 
@@ -372,10 +372,12 @@ def install_client_operation_response_guard(operation):
         if current and current.state not in ('completed', 'failed', 'needs_reconciliation'):
             payload = response.get_json(silent=True) if response.is_json else None
             error = (payload or {}).get('error') or f'HTTP {response.status_code}'
-            fail_client_operation(
-                current, error, payload,
-                uncertain=current.state == 'panel_applied',
-            )
+            uncertain = current.state == 'panel_applied'
+            if uncertain and isinstance(payload, dict):
+                # Tell the caller, and any replay, that the panel may hold the change.
+                payload = dict(payload, outcome_unknown=True)
+                response.set_data(current_app.json.dumps(payload))
+            fail_client_operation(current, error, payload, uncertain=uncertain)
         return response
 
     return operation

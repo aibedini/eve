@@ -19,7 +19,7 @@ os.environ['FLASK_ENV'] = 'development'
 
 import app as app_module
 from panel.extensions import db, limiter
-from panel.models import Admin, ClientOperation, SmsSendLog, SmsGatewayEvent
+from panel.models import Admin, ClientOperation, ClientOwnership, Server, SmsSendLog, SmsGatewayEvent
 from panel.services import renew_progress, renew_notifications, client_operations
 
 
@@ -391,6 +391,135 @@ class ProgressRouteTests(unittest.TestCase):
             self.assertFalse(response.json['success'])
             self.assertEqual(response.json['code'], 'sms_activation_not_confirmed')
             sender.assert_not_called()
+
+
+class ResellerActivityTests(unittest.TestCase):
+    """A reseller reads other admins' work on owned accounts, and only reads it."""
+    setUpClass = ProgressRouteTests.__dict__['setUpClass']
+    tearDownClass = ProgressRouteTests.__dict__['tearDownClass']
+    LIST = '/api/client-operations/renewals'
+    OWNED_SINCE = datetime(2026, 11, 10)
+
+    def setUp(self):
+        limiter.reset()
+        db.session.remove()
+        for model in (ClientOperation, ClientOwnership, SmsSendLog, SmsGatewayEvent, Admin, Server):
+            model.query.delete()
+        joined = datetime(2026, 1, 1)
+        self.boss = Admin(username='boss-name', password_hash='x', role='superadmin',
+                          is_superadmin=True, created_at=joined)
+        self.reseller = Admin(username='shop', password_hash='x', role='reseller', created_at=joined)
+        self.servers = [Server(name='s%s' % n, host='https://example.invalid', username='u', password='p')
+                        for n in (1, 2)]
+        db.session.add_all([self.boss, self.reseller, *self.servers])
+        db.session.commit()
+        self.own_account('Client@Example.com')
+        self.client = self.login(self.reseller)
+
+    def tearDown(self):
+        limiter.reset()
+        ClientOwnership.query.delete()
+        Server.query.delete()
+        db.session.commit()
+        db.session.remove()
+
+    def login(self, admin):
+        client = app_module.app.test_client()
+        with client.session_transaction() as session:
+            session.update(admin_id=admin.id, role=admin.role, is_superadmin=admin.is_superadmin)
+        return client
+
+    def own_account(self, email, inbound_id=2):
+        db.session.add(ClientOwnership(reseller_id=self.reseller.id, server_id=self.servers[0].id,
+                                       inbound_id=inbound_id, client_email=email,
+                                       created_at=self.OWNED_SINCE))
+        db.session.commit()
+
+    def operation(self, key, *, actor=None, email='client@example.com', server=0, day=20, **values):
+        op = ClientOperation(
+            idempotency_key=key, request_hash='h', action='renew', admin_id=(actor or self.boss).id,
+            server_id=self.servers[server].id, inbound_id=2, client_email=email, state='completed',
+            amount=100, created_at=datetime(2026, 11, day), error='panel internals',
+            response_json=json.dumps({'business_finalized': True, 'final_state': 'APPLIED_ACTIVE',
+                'copy_text': 'info', 'trace_id': 'trace-secret', 'timing': {'ms': 5},
+                'repairable': True}), **values)
+        db.session.add(op)
+        db.session.commit()
+        return op
+
+    def listed(self, client=None):
+        response = (client or self.client).get(self.LIST)
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        return [row['operation_id'] for row in response.json['operations']]
+
+    def assert_hidden(self, key):
+        self.assertNotIn(key, self.listed())
+        self.assertEqual(self.client.get(self.LIST + '/' + key).status_code, 404)
+
+    def test_owned_account_is_visible_once_and_newest_first(self):
+        self.own_account('client@example.com', inbound_id=3)  # multi-inbound ownership
+        self.operation('by-boss', day=20)
+        self.operation('own', actor=self.reseller, day=21)
+        self.assertEqual(self.listed(), ['own', 'by-boss'])
+        rows = self.client.get(self.LIST).json['operations']
+        self.assertEqual([row['mine'] for row in rows], [True, False])
+        self.assertEqual(self.client.get(self.LIST).json['history']['scope'], 'owned_accounts')
+
+    def test_unowned_other_server_and_predating_operations_stay_hidden(self):
+        self.operation('not-owned', email='stranger@example.com')
+        self.operation('other-server', server=1)
+        self.operation('before-ownership', day=1)
+        # Paid by the previous owner of a transferred ownership row.
+        other = Admin(username='other-shop', password_hash='x', role='reseller')
+        db.session.add(other); db.session.commit()
+        self.operation('billed-elsewhere', billing_admin_id=other.id)
+        for key in ('not-owned', 'other-server', 'before-ownership', 'billed-elsewhere'):
+            with self.subTest(key=key):
+                self.assert_hidden(key)
+
+    def test_billed_operation_older_than_its_ownership_row_is_visible_with_amount(self):
+        self.operation('billed', day=1, billing_admin_id=self.reseller.id)
+        self.assertEqual(self.listed(), ['billed'])
+        row = self.client.get(self.LIST + '/billed').json['operation']
+        self.assertEqual(row['amount'], 100)
+
+    def test_foreign_row_is_read_only_and_hides_internals(self):
+        op = self.operation('by-boss')
+        db.session.add(SmsSendLog(email=op.client_email, server_id=op.server_id, state='renew',
+            status='failed', terminal=True, successful=False, request_id='gateway-secret',
+            eve_notification_id=renew_progress.notification_id(op)))
+        db.session.commit()
+        response = self.client.get(self.LIST + '/by-boss')
+        row = response.json['operation']
+        self.assertEqual((row['mine'], row['revocable'], row['repairable'], row['sms']['retryable']),
+                         (False, False, False, False))
+        self.assertEqual((row['amount'], row['error'], row['trace_id'], row['timing']),
+                         (None, None, None, {}))
+        self.assertIsNone(row['sms']['request_id'])
+        self.assertTrue(row['sms']['registered'])
+        self.assertEqual(row['copy_text'], 'info')
+        body = self.client.get(self.LIST).get_data(as_text=True) + response.get_data(as_text=True)
+        for secret in ('boss-name', 'gateway-secret', 'trace-secret', 'panel internals'):
+            self.assertNotIn(secret, body)
+
+    def test_write_routes_do_not_widen(self):
+        self.operation('by-boss')
+        for suffix in ('/recheck-sms', '/retry-sms'):
+            response = self.client.post(self.LIST + '/by-boss' + suffix)
+            self.assertEqual(response.status_code, 404, suffix)
+        response = self.client.post('/api/client-operations/by-boss/revoke')
+        self.assertEqual(int(response.headers.get('X-Eve-Status', response.status_code)), 404)
+
+    def test_superadmin_result_is_still_only_personal(self):
+        self.operation('by-boss')
+        self.operation('by-reseller', actor=self.reseller)
+        boss = self.login(self.boss)
+        self.assertEqual(self.listed(boss), ['by-boss'])
+        data = boss.get(self.LIST).json
+        self.assertTrue(data['operations'][0]['mine'])
+        self.assertEqual(data['operations'][0]['amount'], 100)
+        self.assertEqual(data['history']['scope'], 'current_user')
+        self.assertEqual(boss.get(self.LIST + '/by-reseller').status_code, 404)
 
 
 if __name__ == '__main__':

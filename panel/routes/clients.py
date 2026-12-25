@@ -31,7 +31,8 @@ from panel.services.billing import (
     pricing_quote_revision, renewal_pricing_owner,
 )
 from panel.services.client_mutation_queue import (
-    cancel_queued_job, enqueue_dashboard_mutation, job_status, pending_jobs, recent_finished_account_jobs,
+    activity_pending_jobs, cancel_queued_job, enqueue_dashboard_mutation, foreign_operations, job_status,
+    pending_jobs, recent_finished_account_jobs,
 )
 from panel.services.client_operations import (
     begin_client_operation, complete_client_operation, fail_client_operation,
@@ -1671,6 +1672,11 @@ def _renew_operation_accessible(operation):
         user, operation.server_id, operation.client_email, inbound_id=operation.inbound_id)))
 
 
+def _foreign_renew_operations(admin):
+    # Read scope only: every write route keeps using _visible_renew_operations.
+    return foreign_operations(ClientOperation.query.filter(ClientOperation.action == 'renew'), admin)
+
+
 @bp.route('/api/client-operations/renewals', methods=['GET'])
 @limiter.limit(RENEW_PROGRESS_POLL_LIMIT)
 @login_required
@@ -1684,12 +1690,19 @@ def recent_renewal_operations():
     rows = (_visible_renew_operations().order_by(ClientOperation.created_at.desc())
             .limit(50).all())
     rows = [row for row in rows if _renew_operation_accessible(row)]
+    if admin.role == 'reseller':
+        # The join already proves ownership, so no per-row access check.
+        rows += (_foreign_renew_operations(admin)
+                 .order_by(ClientOperation.created_at.desc()).limit(50).all())
+        rows = sorted(rows, key=lambda row: row.created_at, reverse=True)[:50]
     logs = renew_progress.notification_logs(rows)
     response = jsonify(success=True, operations=[renew_progress.snapshot(
-        row, logs.get(renew_progress.notification_id(row)), detail=False) for row in rows],
-        active_jobs=pending_jobs(admin.id) if can_view_jobs else [],
+        row, logs.get(renew_progress.notification_id(row)), detail=False, viewer_id=admin.id)
+        for row in rows],
+        active_jobs=activity_pending_jobs(admin) if can_view_jobs else [],
         finished_jobs=recent_finished_account_jobs(admin) if can_view_jobs else [],
-        history={'limit': 50, 'time_range': 'all', 'scope': 'current_user', 'count': len(rows)},
+        history={'limit': 50, 'time_range': 'all', 'count': len(rows),
+                 'scope': 'owned_accounts' if admin.role == 'reseller' else 'current_user'},
         checked_at=datetime.now(timezone.utc).isoformat())
     response.headers['Cache-Control'] = 'no-store'
     return response
@@ -1701,12 +1714,18 @@ def recent_renewal_operations():
 @permission_required('clients.read')
 def renewal_operation_progress(operation_key):
     from panel.services import renew_progress
+    admin = db.session.get(Admin, session['admin_id'])
     operation = _visible_renew_operations().filter_by(idempotency_key=operation_key).first()
-    if operation is None or not _renew_operation_accessible(operation):
+    if operation is None and admin.role == 'reseller':
+        operation = _foreign_renew_operations(admin).filter(
+            ClientOperation.idempotency_key == operation_key).first()
+    elif operation is not None and not _renew_operation_accessible(operation):
+        operation = None
+    if operation is None:
         return jsonify(success=False, code='operation_not_found'), 404
     logs = renew_progress.notification_logs([operation])
     response = jsonify(success=True, operation=renew_progress.snapshot(
-        operation, logs.get(renew_progress.notification_id(operation))))
+        operation, logs.get(renew_progress.notification_id(operation)), viewer_id=admin.id))
     response.headers['Cache-Control'] = 'no-store'
     return response
 

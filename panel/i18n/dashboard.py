@@ -4,6 +4,12 @@ from panel.core.i18n import register
 FA = {
     'Account operation queued for {email}': 'درخواست حساب {email} وارد صف شد',
     'Account operation completed for {email}': 'عملیات حساب {email} انجام شد',
+    'Queued. Waiting to start.': 'در صف است و منتظر شروع.',
+    'Creating the account on the server…': 'حساب در حال ساخته\u200cشدن روی سرور است…',
+    'You can close this window; creation continues in the background.': 'می\u200cتوانید این پنجره را ببندید؛ ساخت حساب در پس\u200cزمینه ادامه پیدا می\u200cکند.',
+    'Check the account before trying again.': 'پیش از تلاش دوباره وضعیت حساب را بررسی کنید.',
+    'The request was cancelled.': 'درخواست لغو شد.',
+    'Error creating client': 'ساخت حساب ناموفق بود',
     'Account operation status is unavailable.': 'وضعیت عملیات حساب در دسترس نیست.',
     'The operation was interrupted. Check the account before trying again.': 'اجرای درخواست قطع شد. پیش از تلاش دوباره وضعیت حساب را بررسی کنید.',
     'Inbound assignments changed. Other account changes could not be saved.': 'اینباندها تغییر کردند. سایر تغییرات حساب ذخیره نشدند.',

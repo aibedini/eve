@@ -454,3 +454,158 @@ test('without status evidence the server list decides, and an API token always w
     token.status('legacy');
     assert.equal(token.isV3(), true);
 });
+
+// Add Client: the modal follows the queued job instead of closing on 202.
+function addClientFixture() {
+    const f = fixture();
+    f.sandbox.crypto = require('node:crypto').webcrypto;
+    const elements = new Map();
+    const element = () => {
+        const classes = new Set();
+        return { value: '', checked: false, disabled: false, innerText: '', textContent: '', innerHTML: '',
+            style: {}, dataset: {}, length: 0, appendChild() {}, add() {},
+            classList: { add: (...n) => n.forEach(c => classes.add(c)),
+                remove: (...n) => n.forEach(c => classes.delete(c)), contains: c => classes.has(c),
+                toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) } };
+    };
+    const get = id => {
+        if (id === 'add-pricing-reseller') return null;
+        if (!elements.has(id)) elements.set(id, element());
+        return elements.get(id);
+    };
+    const button = element();
+    button.innerText = 'Pay & Create';
+    f.sandbox.document.getElementById = get;
+    f.sandbox.document.querySelector = selector => (selector === '#add-client-modal .btn-primary' ? button : null);
+    f.sandbox.document.createElement = element;
+    get('add-client-modal').classList.add('hidden');
+    const jobs = [], created = [], toasts = [];
+    Object.assign(f.sandbox, {
+        submitClientJob: (url, payload, id, email, accepted, onState) => new Promise((resolve, reject) => {
+            jobs.push({ payload, resolve, reject, onState });
+            accepted?.();
+            onState?.('queued');
+        }),
+        showNewClientModal: client => created.push(client),
+        showToast: (message, type) => toasts.push([message, type]),
+        queueSilentServerRefresh: () => {}, loadPackages: () => {}, calculateCustomPrice: () => {},
+        updateAddPriceDisplay: () => {}, _renderServerPick: () => {},
+    });
+    const open = () => {
+        f.sandbox.openAddClientModal();
+        get('add-client-email').value = 'user1';
+        get('add-client-inbound-select').value = '{"server_id":1,"inbound_id":2}';
+        get('add-client-inbound-multi').style.display = 'none';
+        get('add-client-free-toggle').checked = true;
+    };
+    const finish = (job, body, status = 200) => job.resolve({ status,
+        headers: { get: () => String(status) }, json: async () => body });
+    const status = get('add-client-status');
+    return { f, get, button, jobs, created, toasts, open, finish, status,
+        hidden: () => get('add-client-modal').classList.contains('hidden'),
+        submit: () => f.sandbox.submitAddClient() };
+}
+
+test('add client stays open after 202 and follows the job state', async () => {
+    const a = addClientFixture();
+    a.open();
+    const done = a.submit();
+    assert.equal(a.hidden(), false);
+    assert.equal(a.button.disabled, true);
+    assert.equal(a.status.classList.contains('hidden'), false);
+    assert.match(a.status.textContent, /^Queued.*close this window/);
+    a.jobs[0].onState('running');
+    assert.match(a.status.textContent, /^Creating the account on the server/);
+    a.finish(a.jobs[0], { success: true, client: { email: 'user1' } });
+    await done;
+    assert.equal(a.hidden(), true);
+    assert.deepEqual(a.created, [{ email: 'user1' }]);
+});
+
+test('add client failures keep the form and allow a retry under a new operation id', async () => {
+    for (const [body, status] of [
+        [{ success: false, error: "Email 'user1' already exists on server" }, 200],
+        [{ success: false, error: 'v3 add failed: email already exists' }, 502],
+        [{ success: false, error: 'Unable to connect to panel for server' }, 502],
+        [{ success: false, error: 'Panel response timeout for server' }, 504],
+        [{ success: false, code: 'operation_rejected', error: 'Insufficient credit' }, 402],
+        [{ success: false, code: 'client_job_cancelled' }, 200],
+    ]) {
+        const a = addClientFixture();
+        a.open();
+        const done = a.submit();
+        a.finish(a.jobs[0], body, status);
+        await done;
+        assert.equal(a.hidden(), false);
+        assert.equal(a.button.disabled, false);
+        assert.equal(a.button.innerText, 'Pay & Create');
+        assert.equal(a.get('add-client-email').value, 'user1');
+        assert.ok(a.status.textContent.includes(body.error || 'cancelled'));
+        a.submit();
+        assert.notEqual(a.jobs[1].payload.operation_id, a.jobs[0].payload.operation_id);
+    }
+});
+
+test('add client keeps the operation id when the outcome is unknown', async () => {
+    const outcomes = [
+        (a, job) => a.finish(job, { success: false, code: 'client_job_uncertain',
+            error: 'The operation was interrupted. Check the account before trying again.' }),
+        (a, job) => a.finish(job, { success: false, code: 'operation_in_progress', error: 'In progress' }, 409),
+        (a, job) => a.finish(job, { success: false, error: 'ledger write failed', outcome_unknown: true }),
+        (a, job) => a.finish(job, { success: false, error: 'Client operation ID already used' }, 409),
+        (a, job) => job.reject(new Error('Failed to fetch')),
+    ];
+    for (const outcome of outcomes) {
+        const a = addClientFixture();
+        a.open();
+        const done = a.submit();
+        outcome(a, a.jobs[0]);
+        await done;
+        assert.equal(a.hidden(), false);
+        assert.equal(a.button.disabled, false);
+        assert.match(a.status.textContent, /Check the account before trying again/);
+        assert.equal(a.toasts.at(-1)[1], 'error');
+        a.submit();
+        assert.equal(a.jobs[1].payload.operation_id, a.jobs[0].payload.operation_id);
+    }
+});
+
+test('add client pricing change keeps the open modal ready for a new confirmation', async () => {
+    const a = addClientFixture();
+    a.open();
+    const done = a.submit();
+    a.finish(a.jobs[0], { success: false, code: 'pricing_changed' }, 409);
+    await done;
+    assert.equal(a.hidden(), false);
+    assert.equal(a.button.disabled, false);
+    assert.match(a.status.textContent, /updated price/);
+});
+
+test('a reopened add client modal is not touched by the old job', async () => {
+    const a = addClientFixture();
+    a.open();
+    const first = a.submit();
+    a.f.sandbox.closeAddClientModal();
+    a.open();
+    assert.equal(a.button.disabled, false);
+    assert.equal(a.status.textContent, '');
+    assert.equal(a.status.classList.contains('hidden'), true);
+    a.jobs[0].onState('running');
+    a.finish(a.jobs[0], { success: false, error: 'boom' });
+    await first;
+    assert.equal(a.status.textContent, '');
+    assert.equal(a.hidden(), false);
+    assert.deepEqual(a.created, []);
+    assert.deepEqual(a.toasts.at(-1), ['boom', 'error']);
+});
+
+test('an add client job finishing after X still opens the new client modal', async () => {
+    const a = addClientFixture();
+    a.open();
+    const done = a.submit();
+    a.f.sandbox.closeAddClientModal();
+    a.finish(a.jobs[0], { success: true, client: { email: 'user1' } });
+    await done;
+    assert.equal(a.created.length, 1);
+    assert.equal(a.hidden(), true);
+});

@@ -1,3 +1,23 @@
+# Eve - Xui Manager v2.28.0
+
+## [2.28.0] - 2026-12-26
+
+Add Client no longer closes when Create is pressed. The window shows that the request is queued and then being created, opens the new account when it is ready, and shows the error in place with the form kept if it fails. Closing the window is still safe: creation continues in the background and can be followed in Activity.
+
+Resellers now see what other admins did on the reseller's own accounts in Activity and History: renewals, creations and edits, read only and marked "By panel admin". Accounts they do not own, work from before the account was theirs, and work billed to another reseller are not shown.
+
+This release also includes 2.26.1 and 2.27.0:
+
+- On a 3x-ui v3 panel without an API token, the dashboard no longer shows the same client once per inbound until the page is reloaded.
+- 3x-ui 3.13 is certified.
+- A renewal that is applied but still activating no longer shows the account as Unlimited with zero usage.
+- Opening "my services" in the Telegram bot no longer fails.
+- Pillow is updated to 13.0.0, Brotli to 1.2.1 and certifi to 2026.11.20. Pillow 13 requires Python 3.11 or newer, so dependencies must be installed when updating.
+
+No schema migration is required. Updating restarts the panel and may briefly interrupt access. Reload any page that was open during the update.
+
+Validation: the affected test modules and a local browser check passed. The browser check used test data, not a live panel.
+
 # Eve - Xui Manager v2.27.0
 
 ## [2.27.0] - 2026-12-26

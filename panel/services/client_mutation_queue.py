@@ -10,13 +10,13 @@ from functools import wraps
 from urllib.parse import quote
 
 from flask import g, jsonify, request, session
-from sqlalchemy import or_
+from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 from werkzeug.exceptions import HTTPException
 
 from panel.extensions import db
-from panel.models import Admin, Server
+from panel.models import Admin, ClientOwnership, Server
 from panel.models.finance import ClientMutationJob as Job, ClientOperation
 from panel.adapters import xui
 from panel.core.advisory_lock import resource_lock
@@ -125,27 +125,88 @@ def pending_jobs(admin_id):
              'server_id': job.server_id, 'action': job.action} for job in jobs]
 
 
+def _owned_accounts(admin):
+    """One row per (server, email) the reseller owns, so a join can never duplicate."""
+    email = func.lower(ClientOwnership.client_email)
+    return (db.session.query(ClientOwnership.server_id.label('server_id'), email.label('email'),
+                             func.min(ClientOwnership.created_at).label('since'))
+            .filter(ClientOwnership.reseller_id == admin.id)
+            .group_by(ClientOwnership.server_id, email).subquery())
+
+
+def foreign_operations(query, admin):
+    """Narrow a ledger query to other admins' work on a reseller's own accounts (read only)."""
+    owned = _owned_accounts(admin)
+    return query.join(owned, and_(
+        owned.c.server_id == ClientOperation.server_id,
+        owned.c.email == func.lower(ClientOperation.client_email),
+    )).filter(
+        ClientOperation.admin_id != admin.id,
+        ClientOperation.created_at >= admin.created_at,
+        # Older than the ownership means someone else's account, unless this reseller paid.
+        # The billing check also stops history moving with a transferred ownership row.
+        or_(ClientOperation.billing_admin_id == admin.id,
+            and_(ClientOperation.billing_admin_id.is_(None),
+                 ClientOperation.created_at >= owned.c.since)),
+    )
+
+
+def _foreign_jobs(admin, states):
+    # Jobs carry no billing evidence, so other admins' creations are left to the
+    # operation ledger; ready_at is the only timestamp to compare with ownership.
+    owned = _owned_accounts(admin)
+    return (Job.query.with_entities(Job.public_id, Job.email, Job.state, Job.server_id,
+                                    Job.action, Job.ready_at)
+            .join(owned, and_(owned.c.server_id == Job.server_id,
+                              owned.c.email == func.lower(Job.email)))
+            .filter(Job.admin_id != admin.id, Job.action.in_(('renew', 'edit')),
+                    Job.state.in_(states), Job.ready_at >= owned.c.since,
+                    Job.ready_at >= admin.created_at))
+
+
+def activity_pending_jobs(admin):
+    jobs = [dict(job, mine=True) for job in pending_jobs(admin.id)]
+    if admin.role == 'reseller':
+        seen = {job['job_id'] for job in jobs}
+        jobs += [{'job_id': job.public_id, 'email': job.email, 'state': job.state,
+                  'server_id': job.server_id, 'action': job.action, 'mine': False}
+                 for job in _foreign_jobs(admin, ('queued', 'running'))
+                 .order_by(Job.id.desc()).limit(50).all() if job.public_id not in seen]
+    return jobs
+
+
 def recent_finished_account_jobs(admin):
+    states = ('done', 'uncertain', 'cancelled')
     rows = (Job.query.with_entities(Job.public_id, Job.email, Job.state, Job.action, Job.ready_at)
             .filter(Job.admin_id == admin.id, Job.admin_created_at == admin.created_at,
-                    Job.state.in_(('done', 'uncertain', 'cancelled')))
+                    Job.state.in_(states))
             .order_by(Job.id.desc()).limit(50).all())
-    finished = {row.public_id: {
-        'job_id': row.public_id, 'email': row.email, 'action': row.action, 'state': row.state,
-        'finished_at': row.ready_at.isoformat() + 'Z',
-    } for row in rows}
-    purchases = (ClientOperation.query.filter(
-        ClientOperation.admin_id == admin.id, ClientOperation.action == 'add_client',
-        ClientOperation.created_at >= admin.created_at,
+
+    def job_row(row, mine):
+        return {'job_id': row.public_id, 'email': row.email, 'action': row.action,
+                'state': row.state, 'finished_at': row.ready_at.isoformat() + 'Z', 'mine': mine}
+
+    finished = {row.public_id: job_row(row, True) for row in rows}
+    ledger = ClientOperation.query.filter(
+        ClientOperation.action == 'add_client',
         ClientOperation.state.in_(('completed', 'revoking', 'revoked')),
         ~ClientOperation.idempotency_key.startswith('telegram-purchase:'),
-    ).order_by(ClientOperation.id.desc()).limit(50).all())
+    )
+    purchases = (ledger.filter(ClientOperation.admin_id == admin.id,
+                               ClientOperation.created_at >= admin.created_at)
+                 .order_by(ClientOperation.id.desc()).limit(50).all())
+    if admin.role == 'reseller':
+        for row in _foreign_jobs(admin, states).order_by(Job.id.desc()).limit(50).all():
+            finished.setdefault(row.public_id, job_row(row, False))
+        purchases += (foreign_operations(ledger, admin)
+                      .order_by(ClientOperation.id.desc()).limit(50).all())
     for operation in purchases:
         key = operation.idempotency_key
+        mine = operation.admin_id == admin.id
         finished[key] = {
             'job_id': key, 'email': operation.client_email, 'action': 'add',
             'state': 'done' if operation.state == 'completed' else operation.state,
-            'revocable': operation.state != 'revoked',
+            'revocable': mine and operation.state != 'revoked', 'mine': mine,
             'finished_at': (operation.completed_at or operation.created_at).isoformat() + 'Z',
         }
     return sorted(finished.values(), key=lambda job: job['finished_at'], reverse=True)[:50]

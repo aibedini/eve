@@ -1,5 +1,16 @@
 ﻿# Changelog - Eve
 
+## [2.28.0] - 2026-12-26
+
+### Added
+
+- Resellers see renewals, creations and edits that other admins ran on the reseller's own accounts in Activity and History. These rows are read only and marked "By panel admin". Work from before the account was theirs, or billed to another reseller, is not shown.
+
+### Fixed
+
+- Add Client stays open after Create and shows the queue and creation status. An error is shown in the same window and the form is kept, so it can be corrected and sent again.
+- When it is not certain whether the account was created, Create asks to check the account first and does not start a second request.
+
 ## [2.27.0] - 2026-12-26
 
 ### Fixed
