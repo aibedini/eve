@@ -1,5 +1,11 @@
 ﻿# Changelog - Eve
 
+## [2.28.10] - 2026-12-26
+
+### Fixed
+
+- Renewing no longer fails with "empty client ID" when a shared node inbound has lost the client from its list. The client is put back into the inbound and the renewal is sent once more. If that does not work, the message says to check the account before renewing again.
+
 ## [2.28.9] - 2026-12-26
 
 ### Fixed

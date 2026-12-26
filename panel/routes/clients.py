@@ -3604,6 +3604,10 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
             detail += ((' — این اکانت subId تکراری دارد و پنل اجازه‌ی آپدیت نمی‌دهد. در پنل، subId را یکتا کنید و دوباره تمدید کنید.'
                         if panel_is_fa else
                         ' — This account has a duplicate subId, so the panel rejected the update. Make its subId unique in the panel, then retry the renewal.'))
+        if 'empty client id' in detail.lower():
+            detail += ((' — کلاینت در فهرست این اینباند روی پنل وجود ندارد؛ معمولاً چون چند پنل یک اینباند مشترک روی نود دارند. ممکن است بخشی از تمدید اعمال شده باشد، پس پیش از بررسی اکانت دوباره تمدید نکنید.'
+                        if panel_is_fa else
+                        ' — The client is missing from that inbound\'s list on the panel, usually because several panels share one node inbound. Part of the renewal may have been applied, so do not renew again before checking the account.'))
         _release_renew_lock(_renew_lock_key, _renew_lock_token)  # failed → allow an immediate retry
         return _finish({"success": False, "error": detail}, 400)
     except Exception as e:
