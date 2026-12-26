@@ -407,7 +407,10 @@ def _v3_post(server, session_obj, path, json_body=None, *, timeout=(3, 20)):
     if isinstance(j, dict):
         j['_eve_http_status'] = resp.status_code
     if err:
-        return False, None, err
+        # 3x-ui sends an empty 403 from its CSRF and token-scope middleware, both
+        # before the handler: an answered refusal, not an unknown outcome.
+        refused = {'success': False, '_eve_http_status': 403}
+        return False, refused if resp.status_code == 403 else None, err
     if resp.status_code == 200 and isinstance(j, dict) and j.get('success'):
         return True, j, None
     msg = (j.get('msg') or j.get('message')) if isinstance(j, dict) else None
@@ -674,7 +677,8 @@ def classify_mutation_result(ok, response=None, error=None, *,
         # A transport-level failure may still have been applied upstream (the
         # request can time out after the commit). The caller decides by reading the
         # panel back; this flag says "do not assume nothing happened".
-        result.partially_applied = bool(may_be_partial)
+        # A 403 is refused before the handler runs, so nothing can be half-written.
+        result.partially_applied = bool(may_be_partial) and result.http_status != 403
         return result
     obj = response.get('obj') if isinstance(response, dict) else None
     skipped = obj.get('skipped') if isinstance(obj, dict) else None
@@ -1560,9 +1564,9 @@ def _fetch_csrf_token(session_obj, base, webpath):
     The token lives in the server-side session (cookie '3x-ui'). A public
     GET {basePath}/csrf-token both seeds that session cookie and returns the token as
     {"success": true, "obj": "<token>"}. The panel reads it back from the
-    'X-CSRF-Token' header (or a '_csrf' form field). Login does NOT rotate the
-    session in v3.3.1, so a token fetched here stays valid for the subsequent login
-    and for every later API POST made through the same requests.Session.
+    'X-CSRF-Token' header (or a '_csrf' form field). From 3.12.0 login clears the
+    whole session, so the token fetched before login is dead afterwards: callers
+    fetch once to get through /login and again once it has succeeded.
 
     We pin it as a default header on the session so all later calls carry it
     automatically. Backward compatible by construction:
@@ -1705,6 +1709,8 @@ def get_xui_session(server):
             return None, last_err or _format_panel_connection_error(server)
 
         if login_resp.status_code == 200 and isinstance(login_json, dict) and login_json.get('success'):
+            # 3x-ui >= 3.12.0 drops the pre-login token with the old session.
+            _fetch_csrf_token(session_obj, base, webpath)
             XUI_SESSION_CACHE[server.id] = {
                 'session': session_obj,
                 'expiry': now + XUI_SESSION_TTL,
@@ -1922,6 +1928,8 @@ def get_xui_cookie_session(host, username, password, panel_type='auto', cache_ke
                     r = s.post(login_url, data=creds, timeout=8, allow_redirects=cache)
                 j, err = _safe_response_json(r)
                 if r.status_code == 200 and isinstance(j, dict) and j.get('success'):
+                    # 3x-ui >= 3.12.0 drops the pre-login token with the old session.
+                    _fetch_csrf_token(s, base, webpath)
                     if cache:
                         XUI_COOKIE_SESSION_CACHE[ck] = {'session': s, 'expiry': now + XUI_SESSION_TTL}
                     return s

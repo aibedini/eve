@@ -6,6 +6,13 @@
 
 - When several panels share one 3x-ui node, a client is now listed only on the server it belongs to, not once for every panel attached to the node.
 
+## [2.28.7] - 2026-12-26
+
+### Fixed
+
+- Changes to panels running 3x-ui 3.12.0 or newer no longer fail with HTTP 403 after a username and password login. The security token is now read again after signing in.
+- A renewal that the panel refuses with HTTP 403 is now marked as failed and the reserved credit is returned, instead of waiting for manual review. The message says that nothing was applied.
+
 ## [2.28.6] - 2026-12-26
 
 ### Added
