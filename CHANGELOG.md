@@ -1,5 +1,16 @@
 ﻿# Changelog - Eve
 
+## [2.28.4] - 2026-12-26
+
+### Added
+
+- The subscription page shows the inbound name above each manual configuration link, so users can tell which inbound a config belongs to.
+- Sub Manager has a new "Manual setup" tab to edit the Persian and English guide and warning texts of the manual configuration box and to add tutorial or download links under the guide. An empty text hides its box.
+
+### Fixed
+
+- Long manual and backup configuration links are shortened to two lines instead of being cut at the edge. Copy and QR still use the whole link.
+
 ## [2.28.1] - 2026-12-26
 
 ### Fixed

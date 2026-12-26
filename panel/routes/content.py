@@ -13,7 +13,7 @@ from panel.models import (
     SystemConfig,
 )
 from panel.routes.common import permission_required, step_up_required
-from panel.services import subscription_layout
+from panel.services import manual_setup, subscription_layout
 from panel.services.subscription import (
     DEFAULT_SUBSCRIPTION_STATISTICS_TEMPLATE_EN,
     DEFAULT_SUBSCRIPTION_STATISTICS_TEMPLATE_FA,
@@ -328,6 +328,45 @@ def update_subscription_page_layout():
             db.session.add(SystemConfig(key=subscription_layout.LAYOUT_KEY, value=value))
         db.session.commit()
         return jsonify({'success': True, 'layout': layout})
+    except Exception as exc:
+        db.session.rollback()
+        return jsonify({'success': False, 'error': str(exc)}), 500
+
+
+@bp.route('/api/subscription-manual-setup', methods=['PUT'])
+@permission_required('content.manage')
+def update_subscription_manual_setup():
+    """Save the texts and links of the subscription page's manual configuration box."""
+    from app import sanitize_html  # deferred: app-level helper, avoids circular import
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'success': False, 'error': 'No data provided'}), 400
+    content = {}
+    for field in manual_setup.TEXT_FIELDS:
+        value = data.get(field)
+        if not isinstance(value, str) or len(value) > 20000:
+            return jsonify({'success': False, 'error': f'Invalid text: {field}'}), 400
+        content[field] = sanitize_html(
+            value,
+            tags=ALLOWED_FAQ_TAGS + ['u'],  # the editor has an underline button
+            attributes=ALLOWED_FAQ_ATTRIBUTES,
+            styles=ALLOWED_FAQ_STYLES,
+        )
+    try:
+        content['buttons'] = _normalize_sub_app_buttons(data.get('buttons')) or []
+    except ValueError as exc:
+        return jsonify({'success': False, 'error': str(exc)}), 400
+
+    content = manual_setup.normalize_content(content)
+    try:
+        row = db.session.get(SystemConfig, manual_setup.MANUAL_SETUP_KEY)
+        value = manual_setup.dump_content(content)
+        if row:
+            row.value = value
+        else:
+            db.session.add(SystemConfig(key=manual_setup.MANUAL_SETUP_KEY, value=value))
+        db.session.commit()
+        return jsonify({'success': True, 'content': content})
     except Exception as exc:
         db.session.rollback()
         return jsonify({'success': False, 'error': str(exc)}), 500

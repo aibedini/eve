@@ -10,7 +10,7 @@ from panel.models import (
     SystemConfig, get_pulse_settings,
 )
 from panel.routes.common import admin_is_superadmin, current_admin, login_required, permission_required
-from panel.services import subscription_layout, telegram_workspace
+from panel.services import manual_setup, subscription_layout, telegram_workspace
 from panel.services.billing import calculate_reseller_price, get_config
 from panel.services.payment_duplicate import duplicate_check_enabled
 from panel.services.subscription import (
@@ -19,6 +19,7 @@ from panel.services.subscription import (
     SUBSCRIPTION_STATISTICS_ENABLED_KEY,
     SUBSCRIPTION_STATISTICS_TEMPLATE_EN_KEY,
     SUBSCRIPTION_STATISTICS_TEMPLATE_FA_KEY,
+    name_subscription_configs,
 )
 
 bp = Blueprint('pages', __name__)
@@ -429,7 +430,9 @@ def sub_manager_page():
                          whatsapp_bot_tpl_ended=whatsapp_cfg.get('bot_tpl_ended', DEFAULT_WHATSAPP_BOT_TPL_ENDED),
                          whatsapp_bot_tpl_info=whatsapp_cfg.get('bot_tpl_info', DEFAULT_WHATSAPP_BOT_TPL_INFO),
                          sub_layout=subscription_layout.load_layout(),
-                         sub_layout_required=sorted(subscription_layout.REQUIRED_BLOCKS))
+                         sub_layout_required=sorted(subscription_layout.REQUIRED_BLOCKS),
+                         manual_setup=manual_setup.load_content(),
+                         manual_setup_defaults=manual_setup.DEFAULTS)
 
 
 def _preview_sample_client(is_fa):
@@ -454,7 +457,7 @@ def _preview_sample_client(is_fa):
         'subscription_url': request.url_root.rstrip('/') + '/s/0/preview',
         'configs': [
             'vless://00000000-0000-0000-0000-000000000000@example.com:443?security=tls#preview-1',
-            'vless://00000000-0000-0000-0000-000000000000@example.net:443?security=tls#preview-2',
+            'vless://00000000-0000-0000-0000-000000000000@example.net:8443?security=tls#preview-2',
         ],
     }
 
@@ -477,9 +480,14 @@ def sub_template_preview():
         if order else stored['layouts'][template]
     )
     support = _get_support_preview()
+    client = _preview_sample_client(is_fa)
+    sample_inbounds = [{'remark': '🇩🇪 Germany', 'protocol': 'vless', 'port': 443},
+                       {'remark': '🇳🇱 Netherlands', 'protocol': 'vless', 'port': 8443}]
     return render_template(
         'subscription.html',
-        client=_preview_sample_client(is_fa),
+        client=client,
+        manual_configs=name_subscription_configs(client['configs'], sample_inbounds, client['email']),
+        manual_setup=manual_setup.page_content(page_lang),
         apps=[app.to_dict() for app in SubAppConfig.query.filter_by(is_enabled=True).all()],
         faqs=[faq.to_dict() for faq in FAQ.query.filter_by(is_enabled=True).all()],
         support=support,

@@ -4096,6 +4096,45 @@ select optgroup {
     .sub-manager-modal .modal-footer > div .btn { flex: 1 1 0; }
 }
 
+/* Subscription page: admin-written rich text and the name above each manual config. */
+.sub-rich { overflow-wrap: anywhere; }
+.sub-rich a { color: var(--primary); text-decoration: underline; }
+.sub-rich ol, .sub-rich ul { margin-block: 4px; padding-inline-start: 20px; }
+.sub-rich ol { list-style: decimal; }
+.sub-rich ul { list-style: disc; }
+.sub-config-name { padding: 4px 8px 8px; overflow-wrap: anywhere; }
+/* The whole link is long and unreadable; the copy and QR buttons carry all of it. */
+.sub-config-link {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    word-break: break-all;
+}
+
+/* Sub Manager -> Manual setup: the two language groups and their editors. */
+.sub-manual-group + .sub-manual-group { margin-top: 20px; }
+.sub-manual-label { display: block; margin-bottom: 6px; color: var(--text-secondary); font-size: 0.875rem; }
+.sub-manual-editor .ql-editor { min-height: 140px; font-family: 'Vazirmatn', sans-serif; font-size: 0.875rem; }
+#tab-manual_setup .sub-manager-action-heading { margin-top: 20px; }
+#manual-setup-buttons .app-action-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#manual-setup-buttons .app-action-controls { grid-column: 1 / -1; justify-content: flex-end; }
+@media (max-width: 600px) {
+    #manual-setup-buttons .app-action-row { grid-template-columns: minmax(0, 1fr); }
+}
+.sub-manual-editor .ql-snow .ql-tooltip {
+    z-index: 5;
+    background: var(--bg-card);
+    color: var(--text-primary);
+    border-color: var(--border-color);
+    box-shadow: var(--shadow);
+}
+.sub-manual-editor .ql-snow .ql-tooltip input[type=text] {
+    background: var(--bg-dark);
+    color: var(--text-primary);
+    border-color: var(--border-color);
+}
+
 /* Sub Manager -> Page Template: template picker, sortable sections, live preview. */
 .sub-layout-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .sub-layout-actions .btn:disabled { opacity: 0.5; cursor: not-allowed; box-shadow: none; transform: none; }
