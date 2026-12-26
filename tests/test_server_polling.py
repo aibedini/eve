@@ -26,6 +26,7 @@ from app import GLOBAL_SERVER_DATA, Server, app, db  # noqa: E402
 from panel.core import refresh_policy  # noqa: E402
 from panel.jobs import refresh as refresh_jobs  # noqa: E402
 from panel.jobs import schedulers  # noqa: E402
+from panel.services import client_mutation_queue as queue_service  # noqa: E402
 from panel.routes import dashboard as dashboard_routes  # noqa: E402
 
 SERVER_ENV = (
@@ -678,9 +679,10 @@ class PerServerSchedulerTests(unittest.TestCase):
         refresh_policy.note_server_result(
             7005, True, now=finished, duration_ms=int(duration * 1000))
 
+        # 14 s of reading earns the longest pause: the warm interval.
         self.assertAlmostEqual(
             refresh_policy.server_due_in(7005, now=finished),
-            refresh_policy.server_active_seconds(), places=6)
+            refresh_policy.server_warm_seconds(), places=6)
         self.assertFalse(refresh_policy.server_due(7005, now=finished))
 
     def test_a_capacity_rejection_is_not_a_panel_failure(self):
@@ -1707,6 +1709,130 @@ class ServerPollingDocTests(unittest.TestCase):
         for token in ("EVE_SERVER_POLL_ACTIVE_SECONDS", "EVE_SERVER_POLL_IDLE_SECONDS",
                       "EVE_SERVER_POLL_WATCH_LIMIT", "external"):
             self.assertIn(token, text)
+
+
+class SlowReadPauseTests(OfflinePolicyTests):
+    """A successful read longer than its interval earns a pause as long as itself."""
+
+    SID = 7101
+
+    def setUp(self):
+        super().setUp()
+        # Real "now" as the base: the wake handler stamps with the wall clock.
+        self.t = time.time()
+        refresh_policy.note_watched_servers([self.SID], now=self.t)
+
+    def read(self, duration, *, during=None):
+        """One successful read of ``duration`` seconds; returns its completion time."""
+        refresh_policy.note_fetch_started(self.SID, now=self.t)
+        if during:
+            during()
+        done = self.t + duration
+        refresh_policy.note_server_result(
+            self.SID, True, now=done, duration_ms=duration * 1000)
+        return done
+
+    def due(self, moment):
+        return refresh_policy.server_due(self.SID, now=moment)
+
+    def wake_from_web(self, reason):
+        refresh_policy._handle_wake_payload(
+            json.dumps({'server_ids': [self.SID], 'reason': reason}))
+
+    def test_the_pause_is_the_read_time_capped_at_the_warm_interval(self):
+        for duration, pause in ((24.0, 10.0), (5.0, 5.0)):
+            done = self.read(duration)
+            self.assertFalse(self.due(done + 0.5), duration)
+            self.assertFalse(self.due(done + pause - 0.1), duration)
+            self.assertTrue(self.due(done + pause), duration)
+
+    def test_a_fast_read_keeps_the_start_to_start_cadence(self):
+        self.read(1.5)
+        self.assertFalse(self.due(self.t + 1.9))
+        self.assertTrue(self.due(self.t + 2.0))
+
+    def test_dashboard_watch_renewals_do_not_cut_the_pause(self):
+        def renew():
+            refresh_policy.note_watched_servers([self.SID], now=self.t + 1)
+            self.wake_from_web('dashboard')
+
+        done = self.read(24.0, during=renew)
+        self.assertFalse(self.due(done + 0.5))
+        refresh_policy.note_watched_servers([self.SID], now=done + 1)
+        self.wake_from_web('dashboard')
+        self.assertFalse(self.due(done + 9.9))
+        self.assertTrue(self.due(done + 10))
+
+    def test_a_mutation_during_the_read_makes_it_due_at_once(self):
+        for nudge in (lambda: refresh_policy.note_server_activity(
+                          self.SID, now=self.t + 1, share=False),
+                      lambda: self.wake_from_web('mutation')):
+            done = self.read(24.0, during=nudge)
+            self.assertTrue(self.due(done))
+
+    def test_a_mutation_during_the_pause_ends_it(self):
+        done = self.read(24.0)
+        refresh_policy.note_server_activity(self.SID, now=done + 1, share=False)
+        self.assertTrue(self.due(done + 1 + refresh_policy.server_active_seconds()))
+
+    def test_the_published_report_is_not_stale_because_of_the_pause(self):
+        client = _FakeRedis()
+        with mock.patch.object(refresh_policy, '_redis', return_value=client):
+            done = self.read(24.0)
+        row = json.loads(client.hashes[refresh_policy.SERVER_SYNC_KEY][str(self.SID)])
+        # The next report arrives after the pause plus another slow read.
+        report = refresh_policy._public_sync_row(self.SID, row, now=done + 10 + 24)
+        self.assertFalse(report['report_stale'])
+        report = refresh_policy._public_sync_row(self.SID, row, now=done + 60)
+        self.assertTrue(report['report_stale'])
+
+
+class OperationReadGateTests(OfflinePolicyTests):
+    """No new background reads while an account operation runs, for at most 30 s."""
+
+    def test_reads_are_held_resume_after_and_the_cap_releases_them(self):
+        clock, busy = [100.0], [False]
+        gate = schedulers._OperationReadGate(lambda: busy[0], clock=lambda: clock[0])
+        self.assertFalse(gate.held())
+        busy[0] = True
+        self.assertTrue(gate.held())
+        clock[0] += 29.9
+        self.assertTrue(gate.held())
+        clock[0] += 0.1
+        self.assertFalse(gate.held())
+        clock[0] += 60
+        self.assertFalse(gate.held(), 'capped until the running operations finish')
+        busy[0] = False
+        self.assertFalse(gate.held())
+        busy[0] = True
+        self.assertTrue(gate.held(), 'the next operation holds again')
+
+    def test_the_loop_holds_a_due_server_without_spinning_then_reads_it(self):
+        checks, waits, read_after = [], [], []
+        stop = threading.Event()
+
+        def busy():
+            checks.append(1)
+            return len(checks) <= 3
+
+        def wait(futures, timeout, stop_event):
+            if not futures:
+                waits.append(timeout)
+            return set()
+
+        def fetch(sid):
+            read_after.append(len(checks))
+            stop.set()
+            return {'server_id': sid, 'changed': False, 'block': None}
+
+        with mock.patch.object(queue_service, 'mutation_running', busy), \
+                mock.patch.object(schedulers, '_scheduler_wait', wait):
+            schedulers.run_per_server_scheduler(
+                fetch_callable=fetch, server_rows=[{'id': 7201}], stop_event=stop,
+                duration=5.0, bootstrap_rows=True)
+        self.assertEqual(read_after[:1], [4])
+        self.assertEqual(len(waits[:3]), 3)
+        self.assertGreaterEqual(min(waits[:3]), schedulers.SCHEDULER_HELD_WAIT_SECONDS)
 
 
 if __name__ == "__main__":

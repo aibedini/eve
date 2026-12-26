@@ -347,6 +347,10 @@ def _scheduler_server_rows():
 #: fresh without a database read per tick.
 SCHEDULER_TICK_SECONDS = 0.05
 SCHEDULER_DISCOVERY_SECONDS = 15.0
+# New reads wait while an account operation runs (it needs the processor), for at most
+# this long in a row so a stuck panel cannot freeze the dashboard.
+SCHEDULER_OPERATION_HOLD_SECONDS = 30.0
+SCHEDULER_HELD_WAIT_SECONDS = 0.25
 #: A tick that fails (an unreachable database, a half-migrated schema) must not be
 #: retried at the tick rate: a 50 ms retry is 20 failed queries and 20 log lines per
 #: second, forever. The delay doubles per consecutive failure up to this ceiling and
@@ -429,6 +433,27 @@ def scheduler_metrics() -> dict:
     return stats
 
 
+class _OperationReadGate:
+    """Whether new reads are held for running account operations.
+
+    Once the cap is reached reads stay released until those operations have finished.
+    """
+
+    def __init__(self, busy, clock=time.monotonic):
+        self._busy = busy
+        self._clock = clock
+        self._since = None
+
+    def held(self) -> bool:
+        if not self._busy():
+            self._since = None
+            return False
+        now = self._clock()
+        if self._since is None:
+            self._since = now
+        return now - self._since < SCHEDULER_OPERATION_HOLD_SECONDS
+
+
 def run_per_server_scheduler(*, fetch_callable=None, server_rows=None, duration=None,
                              stop_event=None, worker_limit=None, bootstrap_rows=True):
     """Dispatch each due panel on its own clock, independent of every other panel.
@@ -464,6 +489,8 @@ def run_per_server_scheduler(*, fetch_callable=None, server_rows=None, duration=
     cached_rows = []
     rows_read_at = 0.0
     from app import app as scheduler_app  # deferred: app-level object, avoids an import cycle
+    from panel.services import client_mutation_queue  # deferred: avoids an import cycle
+    gate = _OperationReadGate(lambda: client_mutation_queue.mutation_running())
 
     _scheduler_reset_metrics(workers)
     tick_failures = 0
@@ -487,8 +514,10 @@ def run_per_server_scheduler(*, fetch_callable=None, server_rows=None, duration=
                         rows_read_at = now
                         refresh_policy.retain_servers(
                             row.get('id') for row in cached_rows if isinstance(row, dict))
+                    # Held servers are not skipped or failed: they simply stay due.
+                    held = gate.held()
                     free = max(0, workers - len(inflight))
-                    if free:
+                    if free and not held:
                         plan = refresh_policy.scheduler_plan(
                             cached_rows, now=now, limit=free)
                         due_total = len(refresh_policy.scheduler_plan(cached_rows, now=now))
@@ -511,6 +540,9 @@ def run_per_server_scheduler(*, fetch_callable=None, server_rows=None, duration=
                             if len(inflight) >= workers:
                                 break
                     timeout = _scheduler_next_timeout(inflight, cached_rows)
+                    if held:
+                        # Due servers would otherwise bring the loop back every tick.
+                        timeout = max(timeout, SCHEDULER_HELD_WAIT_SECONDS)
                     done = _scheduler_wait(set(inflight.values()), timeout, stop)
                     now_after = time.time()
                     for sid in [s for s, fut in inflight.items() if fut in done]:
