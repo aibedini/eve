@@ -78,14 +78,23 @@
             }
         }
 
+        const reachNotice = document.getElementById('sub-reach-notice');
+        function showNotice(notice) {
+            if (!reachNotice) return;
+            reachNotice.textContent = notice ? notice.text : '';
+            reachNotice.classList.toggle('hidden', !notice);
+        }
+
         async function refresh() {
             if (refreshing) return;
             refreshing = true;
             lastRequestAt = Date.now();
             try {
                 const response = await fetch(section.dataset.statusUrl, { cache: 'no-store', credentials: 'same-origin' });
-                if (!response.ok) throw new Error('status unavailable');
+                if (!response.ok && response.status !== 503) throw new Error('status unavailable');
                 const payload = await response.json();
+                showNotice(payload.notice);
+                if (!response.ok) throw new Error('status unavailable');
                 lastItems = Array.isArray(payload.inbounds) ? payload.inbounds : [];
                 lastCheckedAt = payload.checked_at;
                 render(lastItems, lastCheckedAt, payload.show_ping === true);

@@ -26,6 +26,7 @@ from panel.routes.common import login_required
 from panel.services import subscription_details, subscription_layout, subscription_ping
 from panel.services import lifecycle as lifecycle_service
 from panel.services import subscription_ended
+from panel.services.reachability import public_notice
 from panel.services.backup import _parse_int
 from panel.services.billing import (
     _build_sub_page_packages, _build_subscription_package_recommendation, pricing_owner,
@@ -541,7 +542,8 @@ def subscription_inbound_status(server_id, sub_id):
         server, normalized_sub_id, browser_cache=True
     )
     if error:
-        response = jsonify({'error': 'Status is temporarily unavailable'})
+        response = jsonify({'error': 'Status is temporarily unavailable',
+                            'notice': public_notice(server_id, _page_lang())})
         response.headers['Cache-Control'] = 'no-store'
         return response, 503
     if client is None:
@@ -558,6 +560,7 @@ def subscription_inbound_status(server_id, sub_id):
         'checked_at': datetime.now(timezone.utc).isoformat(),
         'inbounds': items,
         'show_ping': show_ping,
+        'notice': public_notice(server_id, _page_lang()),
     })
     response.headers['Cache-Control'] = 'no-store'
     return response
@@ -667,7 +670,11 @@ def client_subscription(server_id, sub_id):
                 active_online_chat_script=None, backup_configs=[], sub_packages=[], renewal_recommendation=None,
                 page_lang=page_lang, server_id=server_id, sub_id=normalized_sub_id, inbound_statuses=[],
                 sub_layout=subscription_layout.page_layout(subscription_layout.load_layout()), stale_page=True,
+                reach_notice=public_notice(server_id, page_lang),
             )
+        notice = public_notice(server_id, _page_lang()) if browser_view else None
+        if notice:
+            return notice['text'], 502, {'Content-Type': 'text/plain; charset=utf-8'}
         return "Unable to load live subscription", 502
 
     if not target_client or not target_inbound:
@@ -1199,7 +1206,18 @@ def client_subscription(server_id, sub_id):
         inbound_statuses=_assigned_inbound_statuses(live_inbounds, normalized_sub_id),
         inbound_checked_at=datetime.now(timezone.utc).isoformat(),
         sub_layout=subscription_layout.page_layout(subscription_layout.load_layout()),
+        reach_notice=public_notice(server_id, page_lang),
     )
+
+
+def _page_lang():
+    from app import _get_or_create_system_setting  # deferred: app-level helper, avoids circular import
+    try:
+        lang = (_get_or_create_system_setting('subscription_page_lang', 'en') or 'en').strip().lower()
+    except Exception:  # an optional notice must never break the status answer
+        db.session.rollback()
+        return 'en'
+    return lang if lang in ('fa', 'en') else 'en'
 
 
 def _private_subscription_page(**context):

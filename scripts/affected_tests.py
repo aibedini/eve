@@ -450,6 +450,24 @@ MAPPING = (
         ['tests.test_docs_index'],
         ['tests.test_ci_guards'],
     )),
+    ('panel/services/reachability.py', (
+        ['tests.test_server_reachability'],
+        ['tests.test_subscription_inbound_status', 'tests.test_get_servers_v3',
+         'tests.test_server_deletion'],
+    )),
+    ('panel/adapters/reachability_probes.py', (
+        ['tests.test_server_reachability'], [],
+    )),
+    ('panel/jobs/reachability.py', (
+        ['tests.test_server_reachability'], ['tests.test_worker_inventory'],
+    )),
+    ('alembic/versions/a7d3e9c41f20_', (
+        ['tests.test_server_reachability'], [],
+    )),
+    ('static/sub-inbound-status.js', (
+        ['tests.test_server_reachability', 'tests.test_subscription_inbound_status'],
+        ['tests.test_ui_design_system'],
+    )),
     ('scripts/measure_snapshot_footprint.py', (
         # Longest prefix wins, so the measurement script gets its own counters test
         # instead of falling through to the generic scripts/ entry.
