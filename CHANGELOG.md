@@ -1,5 +1,16 @@
 ﻿# Changelog - Eve
 
+## [2.28.6] - 2026-12-26
+
+### Added
+
+- The dashboard shows "Filtered in Iran", "Iran access" or "No response" next to a server, for admins only. Healthy servers show nothing.
+- The interval of the tests from Iran and abroad can be chosen on the Servers page: 15 minutes, 30 minutes or one hour.
+
+### Changed
+
+- Servers are tested every 15 minutes by default instead of every five. A bad result is still rechecked after a minute, and a server in a bad state is tested at least every 15 minutes, so recovery shows soon.
+
 ## [2.28.4] - 2026-12-26
 
 ### Added

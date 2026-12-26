@@ -15,7 +15,7 @@ test('snapshot inventory detects missing servers and truncated client lists', ()
     assert.equal(inventoryMatches(complete, undefined), true);
 });
 
-function fixture(sseEnabled = true) {
+function fixture(sseEnabled = true, role = 'superadmin') {
     const timers = new Map();
     const events = {};
     let sequence = 0;
@@ -35,7 +35,7 @@ function fixture(sseEnabled = true) {
         fetch: async () => ({ ok: true, json: async () => ({}) }),
         // The values base.html's boot script writes, read at module scope by the
         // extracted dashboard bundle.
-        EVE_DASHBOARD: { IS_SUPERADMIN: false, USER_ROLE: 'superadmin', ALLOW_FREE: true,
+        EVE_DASHBOARD: { IS_SUPERADMIN: false, USER_ROLE: role, ALLOW_FREE: true,
             BASE_COST_DAY: 0, BASE_COST_GB: 0, BASE_COST_DAY_UNLIMITED: 0,
             SSE_ENABLED: false, DASHBOARD_CACHE_SCOPE: 'scope',
             DASHBOARD_VIEW_IS_SNAPSHOT: false, PANEL_LANG: 'en' },
@@ -622,4 +622,58 @@ test('an add client job finishing after X still opens the new client modal', asy
     await done;
     assert.equal(a.created.length, 1);
     assert.equal(a.hidden(), true);
+});
+
+test('server reachability notes show bad fresh states only and expire', async () => {
+    const f = fixture();
+    const run = code => vm.runInContext(code, f.sandbox);
+    const node = { attributes: { 'data-reach-server': '1' }, title: '', textContent: '', className: 'hidden',
+        getAttribute(name) { return this.attributes[name]; } };
+    f.sandbox.document.querySelectorAll = selector => selector === '[data-reach-server]' ? [node] : [];
+    run('Date.now = () => globalThis.clock');
+    f.sandbox.clock = 1000000;
+    const servers = { 1: { state: 'iran_blocked', since: '2026-01-01T00:00:00Z', stale: false },
+        2: { state: 'iran_access', stale: false }, 3: { state: 'down', stale: true },
+        4: { state: 'healthy', stale: false } };
+    const urls = [];
+    f.sandbox.fetch = async url => { urls.push(url);
+        return { ok: true, json: async () => ({ success: true, servers }) }; };
+    await run('loadReachability()');
+    assert.deepEqual(urls, ['/api/servers/reachability-settings']);
+    assert.equal(node.textContent, 'Filtered in Iran');
+    assert.equal(node.className, 'status-pill inactive');
+    assert.match(node.title, /^Since /);
+    assert.match(run('_serverReachHtml(2)'), /class="status-pill warning"[^>]*>Iran access</);
+    for (const sid of [3, 4, 5]) assert.match(run(`_serverReachHtml(${sid})`), /class="hidden"[^>]*><\/span>/);
+
+    f.sandbox.fetch = async () => { throw new Error('offline'); };
+    f.sandbox.clock += 44 * 60 * 1000;
+    await run('loadReachability()');
+    assert.equal(node.textContent, 'Filtered in Iran');
+    f.sandbox.clock += 2 * 60 * 1000;
+    await run('loadReachability()');
+    assert.equal(node.textContent, '');
+    assert.equal(node.className, 'hidden');
+});
+
+test('a returning tab refetches reachability only after five minutes, never for resellers', async () => {
+    const f = fixture();
+    const run = code => vm.runInContext(code, f.sandbox);
+    const urls = [];
+    f.sandbox.fetch = async url => { urls.push(url); return { ok: false, json: async () => ({}) }; };
+    run('dashboardLive.resumeVisible = () => {}; Date.now = () => globalThis.clock');
+    const visits = () => urls.filter(url => url.includes('reachability')).length;
+    f.sandbox.clock = 1000000;
+    f.events.visibilitychange();
+    f.sandbox.clock += 4 * 60 * 1000;
+    f.events.visibilitychange();
+    assert.equal(visits(), 1);
+    f.sandbox.clock += 60 * 1000;
+    f.events.visibilitychange();
+    assert.equal(visits(), 2);
+
+    const reseller = fixture(true, 'reseller');
+    reseller.sandbox.fetch = async url => { urls.push(url); return { ok: false }; };
+    await vm.runInContext('loadReachability()', reseller.sandbox);
+    assert.equal(visits(), 2);
 });

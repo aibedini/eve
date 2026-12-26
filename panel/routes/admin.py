@@ -3,7 +3,7 @@ import io
 import json
 import time
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from flask import Blueprint, current_app, jsonify, request, send_file, session
 from sqlalchemy import func, or_
@@ -589,25 +589,50 @@ def get_servers():
 def get_reachability_settings():
     if db.session.get(Admin, session['admin_id']).role == 'reseller':
         return jsonify({'success': False, 'error': 'Forbidden'}), 403
-    return jsonify({'success': True, 'enabled': reachability.checks_enabled()})
+    enabled = reachability.checks_enabled()
+    servers = {}
+    if enabled:
+        servers = reachability.admin_payload([row.id for row in db.session.query(Server.id)])
+    resp = jsonify({'success': True, 'enabled': enabled,
+                    'minutes': reachability.check_minutes(), 'servers': servers})
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
 
 
 @bp.route('/api/servers/reachability-settings', methods=['PUT'])
 @permission_required('servers.write')
 def save_reachability_settings():
     from app import _log_audit  # deferred: app-level helper, avoids circular import
-    enabled = (request.get_json(silent=True) or {}).get('enabled')
-    if not isinstance(enabled, bool):
-        return jsonify({'success': False, 'error': 'enabled must be true or false'}), 400
-    row = db.session.get(SystemSetting, reachability.SETTING)
-    if row is None:
-        row = SystemSetting(key=reachability.SETTING)
-        db.session.add(row)
-    row.value = 'true' if enabled else 'false'
+    data = request.get_json(silent=True)
+    changes = {key: data[key] for key in ('enabled', 'minutes') if key in data} \
+        if isinstance(data, dict) else {}
+    if (not changes
+            or ('enabled' in changes and not isinstance(changes['enabled'], bool))
+            or ('minutes' in changes and (type(changes['minutes']) is not int
+                                          or changes['minutes'] not in reachability.CHECK_MINUTES))):
+        return jsonify({'success': False,
+                        'error': 'enabled must be true or false, minutes must be 15, 30 or 60'}), 400
+
+    def store(key, value):
+        row = db.session.get(SystemSetting, key)
+        if row is None:
+            row = SystemSetting(key=key)
+            db.session.add(row)
+        row.value = value
+
+    if 'enabled' in changes:
+        store(reachability.SETTING, 'true' if changes['enabled'] else 'false')
+    if 'minutes' in changes:
+        store(reachability.INTERVAL_SETTING, str(changes['minutes']))
+        # A shorter interval applies now, not after the previously planned check.
+        limit = datetime.utcnow() + timedelta(minutes=changes['minutes'])
+        ServerReachability.query.filter(ServerReachability.next_check_at > limit).update(
+            {'next_check_at': limit}, synchronize_session=False)
     _log_audit('settings.reachability_checks',
-               actor=db.session.get(Admin, session.get('admin_id')), meta={'enabled': enabled})
+               actor=db.session.get(Admin, session.get('admin_id')), meta=changes)
     db.session.commit()
-    return jsonify({'success': True, 'enabled': enabled})
+    return jsonify({'success': True, 'enabled': reachability.checks_enabled(),
+                    'minutes': reachability.check_minutes()})
 
 
 @bp.route('/api/servers/inbounds', methods=['GET'])

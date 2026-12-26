@@ -38,6 +38,9 @@ FA = {
     'Volume': 'حجم',
     'Settings saved': 'تنظیمات ذخیره شد',
     'Server error, please try again': 'خطای سرور، دوباره تلاش کنید',
+    'Iran access': 'ایران اکسس',
+    'Filtered in Iran': 'فیلتر در ایران',
+    'No response': 'بدون پاسخ',
 }
 FA.update({
     'Upload': 'آپلود', 'Download': 'دانلود', 'Live': 'زنده',

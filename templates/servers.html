@@ -19,14 +19,24 @@
 <div class="servers-section">
     {% if is_superadmin %}
     <div class="reachability-setting">
-        <label class="form-toggle-item reachability-toggle">
-            <div class="toggle-switch">
-                <input type="checkbox" id="reachability-enabled">
-                <span class="slider"></span>
+        <div class="reachability-controls">
+            <label class="form-toggle-item reachability-toggle">
+                <div class="toggle-switch">
+                    <input type="checkbox" id="reachability-enabled">
+                    <span class="slider"></span>
+                </div>
+                <span>{{ _('Check servers from Iran and abroad') }}</span>
+            </label>
+            <div class="reachability-interval">
+                <label for="reachability-minutes">{{ _('Check interval') }}</label>
+                <select class="form-select" id="reachability-minutes">
+                    <option value="15">{{ _('Every 15 minutes') }}</option>
+                    <option value="30">{{ _('Every 30 minutes') }}</option>
+                    <option value="60">{{ _('Every hour') }}</option>
+                </select>
             </div>
-            <span>{{ _('Check servers from Iran and abroad') }}</span>
-        </label>
-        <small class="field-note">{{ _('Sends only the IP and port of enabled servers to check-host.net and Globalping every 5 minutes, and sends a Telegram alert when a server is filtered or loses its international connection.') }}</small>
+        </div>
+        <small class="field-note">{{ _('Sends only the IP and port of enabled servers to check-host.net and Globalping on the chosen interval, rechecks sooner when a result looks bad, and sends a Telegram alert when a server is filtered or loses its international connection.') }}</small>
     </div>
     {% endif %}
     <div class="servers-grid" id="servers-container">
@@ -162,6 +172,7 @@
     let subscriptionOrderItems = [];
     
     let reachabilityOn = false;
+    let reachabilityMinutes = 15;
 
     document.addEventListener('DOMContentLoaded', () => {
         loadServers();
@@ -173,6 +184,7 @@
         try {
             const result = await (await fetch('/api/servers/reachability-settings', { cache: 'no-store' })).json();
             reachabilityOn = result.enabled === true;
+            reachabilityMinutes = result.minutes || reachabilityMinutes;
         } catch (error) {
             return;
         }
@@ -181,24 +193,32 @@
             toggle.checked = reachabilityOn;
             toggle.addEventListener('change', saveReachabilitySetting);
         }
+        const interval = document.getElementById('reachability-minutes');
+        if (interval) {
+            interval.value = String(reachabilityMinutes);
+            interval.addEventListener('change', saveReachabilitySetting);
+        }
         // The list may still be loading; rendering now would flash "No servers found".
         if (servers.length) renderServers();
     }
 
     async function saveReachabilitySetting(event) {
-        const toggle = event.target;
+        const control = event.target;
+        const isToggle = control.type === 'checkbox';
         try {
             const response = await fetch('/api/servers/reachability-settings', {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ enabled: toggle.checked })
+                body: JSON.stringify(isToggle ? { enabled: control.checked } : { minutes: Number(control.value) })
             });
             const result = await response.json();
             if (!response.ok || !result.success) throw new Error(result.error);
             reachabilityOn = result.enabled;
+            reachabilityMinutes = result.minutes;
             renderServers();
         } catch (error) {
-            toggle.checked = reachabilityOn;
+            if (isToggle) control.checked = reachabilityOn;
+            else control.value = String(reachabilityMinutes);
             showToast(error.message || _t('Error saving server'), 'error');
         }
     }

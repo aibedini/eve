@@ -17,6 +17,7 @@ FA = {
     ' (filtered from {totalUnique})': ' (فیلترشده از {totalUnique})',
     ' ({v1}d ago)': ' ({v1} روز پیش)',
     ' ago': ' پیش',
+    'Since {time}': 'از {time}',
     ' {v1} Clients ({count})': ' {v1} کلاینت\u200cها ({count})',
     ' · Before: {v1}': ' · قبل: {v1}',
     ' · Revision: {v1}': ' · نسخهٔ داده: {v1}',
