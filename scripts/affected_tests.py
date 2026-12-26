@@ -121,6 +121,10 @@ MAPPING = (
         ['tests.test_snapshot_delta'],
         ['tests.test_sse_updates', 'tests.test_client_events'],
     )),
+    ('panel/core/node_mirrors.py', (
+        ['tests.test_node_mirrors'],
+        ['tests.test_3xui_compat', 'tests.test_telemetry_pipeline_integration'],
+    )),
     ('panel/core/account_stats.py', (
         ['tests.test_account_stats'],
         ['tests.test_regression_matrix', 'tests.test_snapshot_model'],
