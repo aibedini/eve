@@ -1,5 +1,6 @@
 """Reachability from Iran and abroad: classification, probes, alerts and notices."""
 import base64
+import json
 import os
 import tempfile
 import unittest
@@ -98,7 +99,7 @@ class LogicTests(unittest.TestCase):
         pending['candidate'] = 'down'
         self.assertEqual(due(new_row(state='healthy', **pending), 'down', lambda: 'down'), quarter)
 
-    def test_choose_port(self):
+    def test_choose_ports(self):
         def inbound(port, clients, **extra):
             raw = dict({'server_id': 1, 'enable': True, 'port': port, 'protocol': 'vless',
                         'client_count': clients}, **extra)
@@ -110,8 +111,21 @@ class LogicTests(unittest.TestCase):
             inbound(2000, 5), inbound(1500, 5, streamSettings={'network': 'ws'}),
             inbound(3000, 1), inbound(4000, 99, server_id=2),
         ]
-        self.assertEqual(service.choose_port(1, inbounds), 1500)
-        self.assertIsNone(service.choose_port(3, inbounds))
+        self.assertEqual(service.choose_ports(1, inbounds), [1500, 2000, 3000])
+        inbounds += [inbound(3000, 7), inbound(1500, 1)]  # one entry per port, its busiest
+        self.assertEqual(service.choose_ports(1, inbounds, limit=5), [3000, 1500, 2000])
+        self.assertEqual(service.choose_ports(1, inbounds, prefer=2000, limit=2), [2000, 3000])
+        self.assertEqual(service.choose_ports(1, inbounds, prefer=1001), [3000, 1500, 2000])
+        self.assertEqual(service.choose_ports(3, inbounds), [])
+        inbounds += [inbound(2095, 500, nodeId=1)]
+        self.assertNotIn(2095, service.choose_ports(1, inbounds, prefer=2095))
+
+    def test_inbounds_of_remote_nodes_are_not_tested(self):
+        self.assertTrue(service.is_public_tcp({'protocol': 'vless'}))
+        for node in (None, 0, '0', ''):
+            self.assertTrue(service.is_public_tcp({'nodeId': node}), node)
+        for node in (1, 2, '2'):
+            self.assertFalse(service.is_public_tcp({'nodeId': node}), node)
 
     def test_target_ip_rejects_private_and_unresolvable(self):
         def resolves(ip):
@@ -190,6 +204,7 @@ class FakeProbes:
         self.second = None
         self.calls = []
         self.fail_start = False
+        self.ports = {}  # TCP results of single ports; None never answers
 
     def nodes(self):
         self.calls.append(('nodes',))
@@ -197,10 +212,11 @@ class FakeProbes:
 
     def start_check(self, kind, ip, port, nodes):
         self.calls.append(('start', kind, ip, port))
-        return None if self.fail_start else kind
+        return None if self.fail_start else port or kind
 
     def read_check(self, kind, check_id, nodes):
-        return dict(getattr(self, kind)), True
+        counts = self.ports.get(check_id, getattr(self, kind))
+        return None if counts is None else (dict(counts), True)
 
     def globalping_regions(self, ip, port, sleep):
         self.calls.append(('second', ip, port))
@@ -359,6 +375,80 @@ class TickTests(DatabaseCase):
         self.probes.tcp = {'iran': CUT, 'abroad': CUT}
         self.probes.second = {'iran': CUT, 'abroad': CUT}
         self.assertEqual(self.tick(2).state, 'down')
+
+    def use_ports(self, *ports):
+        """Inbounds on these ports, busiest first; every one refused until told otherwise."""
+        job.GLOBAL_SERVER_DATA['inbounds'] = [
+            {'server_id': self.server_id, 'enable': True, 'port': port, 'public_tcp': True,
+             'client_count': 100 - index} for index, port in enumerate(ports)]
+        self.probes.ports = {port: {'iran': CUT, 'abroad': CUT} for port in ports}
+
+    def tcp_ports(self):
+        return [call[3] for call in self.probes.calls if call[:2] == ('start', 'tcp')]
+
+    def test_closed_first_port_is_not_down(self):
+        self.enable()
+        self.use_ports(2095, 443, 8443)
+        self.probes.ports[443] = {'iran': UP, 'abroad': UP}
+        self.probes.second = {'iran': UP, 'abroad': UP}
+        row = self.tick(2)
+        self.assertEqual((row.state, self.sent), ('healthy', []))
+        evidence = json.loads(row.evidence_json)
+        self.assertEqual((evidence['port'], evidence['first']),
+                         (443, {'iran': list(UP), 'abroad': list(UP)}))
+        self.assertIn(('second', '8.8.8.8', 443), self.probes.calls)
+        self.probes.calls.clear()
+        self.tick()
+        self.assertEqual(self.tcp_ports(), [443])
+
+    def test_alternate_port_firewalled_abroad_is_not_iran_access(self):
+        self.enable()
+        self.use_ports(2095, 443)
+        self.probes.ports[443] = {'iran': UP, 'abroad': CUT}
+        self.probes.second = {'iran': UP, 'abroad': CUT}
+        self.assertEqual(self.tick(2).state, 'healthy')
+
+    def test_down_server_recovers_through_another_port(self):
+        self.enable()
+        self.use_ports(2095, 443, 8443)
+        self.probes.ports[443] = {'iran': UP, 'abroad': UP}
+        self.probes.second = {'iran': UP, 'abroad': UP}
+        self.row(state='down', alerted_state='down', evidence_json='{"port": 8443}')
+        self.tick()
+        self.assertEqual(self.tcp_ports(), [2095, 443])  # the stored port does not lead
+        row = self.tick()
+        self.assertEqual((row.state, json.loads(row.evidence_json)['port']), ('healthy', 443))
+        self.assertTrue(self.sent[0].startswith('🟢'))
+
+    def test_down_needs_three_closed_ports_and_tries_no_more(self):
+        self.enable()
+        self.use_ports(2095, 443, 8443, 9443)
+        self.probes.second = {'iran': CUT, 'abroad': CUT}
+        self.assertIsNone(self.tick().state)
+        self.assertEqual(self.tcp_ports(), [2095, 443, 8443])
+        row = self.tick()
+        self.assertEqual((row.state, json.loads(row.evidence_json)['port']), ('down', 2095))
+        self.assertEqual(self.tcp_ports(), [2095, 443, 8443] * 2)
+
+    def test_unanswered_port_gives_no_verdict(self):
+        self.enable()
+        self.use_ports(2095, 443, 8443)
+        self.probes.ports[443] = None
+        self.probes.second = {'iran': CUT, 'abroad': CUT}
+        row = self.tick(3)
+        self.assertEqual((row.state, row.candidate), (None, None))
+
+    def test_other_ports_stay_untouched(self):
+        self.enable()
+        self.use_ports(2095, 443)
+        self.probes.ping = {'iran': CUT, 'abroad': CUT}
+        self.tick()
+        self.assertEqual(self.tcp_ports(), [2095])
+        self.probes.calls.clear()
+        self.probes.ping = {'iran': UP, 'abroad': UP}
+        self.probes.ports[2095] = {'iran': CUT, 'abroad': UP}
+        self.tick()
+        self.assertEqual(self.tcp_ports(), [2095])
 
     def test_only_ip_and_port_leave(self):
         self.enable()
