@@ -114,7 +114,7 @@ from sqlalchemy.exc import (
 )
 from sqlalchemy.orm import joinedload
 
-APP_VERSION = "2.28.6"
+APP_VERSION = "2.28.9"
 GITHUB_REPO = "aibedini/eve"
 APP_START_TS = time.time()
 PROCESS_ROLE = (os.environ.get('EVE_PROCESS_ROLE') or 'combined').strip().lower()
@@ -2890,6 +2890,11 @@ def process_inbounds(inbounds, server, user, allowed_map='*', assignments=None, 
         _compat is not None and _compat.profile.panel_lifecycle_automation)
     _lifecycle_automation_seen = False
 
+    # Copies seen through a node shared with another server are listed there only.
+    from panel.core.node_mirrors import mirrored_emails
+    _mirrored = mirrored_emails(
+        inbounds, _server_id, list(GLOBAL_SERVER_DATA.get('inbounds') or []))
+
     for inbound in inbounds:
         try:
             inbound_id_raw = inbound.get('id')
@@ -2919,6 +2924,8 @@ def process_inbounds(inbounds, server, user, allowed_map='*', assignments=None, 
             for client in clients:
                 email = client.get('email', '')
                 email_l = (str(email or '').strip().lower())
+                if _mirrored and str(email or '').strip().casefold() in _mirrored:
+                    continue
                 client_uuid = (client.get('id') or '').strip().lower()
                 dedup_key = (email_l, client_uuid)
                 if dedup_key != ('', '') and dedup_key in seen_client_keys:
@@ -3067,6 +3074,8 @@ def process_inbounds(inbounds, server, user, allowed_map='*', assignments=None, 
                 "network": network,
                 "security": security,
                 "public_tcp": is_public_tcp(inbound),
+                "node_id": inbound.get('nodeId'),
+                "origin_node_guid": inbound.get('originNodeGuid'),
                 "clients": processed_clients,
                 "client_count": len(processed_clients),
                 "active_count": _active_count,

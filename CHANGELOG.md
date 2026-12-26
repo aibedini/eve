@@ -1,5 +1,11 @@
 ﻿# Changelog - Eve
 
+## [2.28.9] - 2026-12-26
+
+### Fixed
+
+- When several panels share one 3x-ui node, a client is now listed only on the server it belongs to, not once for every panel attached to the node.
+
 ## [2.28.6] - 2026-12-26
 
 ### Added
