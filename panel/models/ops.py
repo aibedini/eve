@@ -1284,6 +1284,22 @@ class BnqoJob(db.Model):
         }
 
 
+class ServerReachability(db.Model):
+    """Reachability of one server from Iran and abroad (panel/services/reachability.py)."""
+    __tablename__ = 'server_reachability'
+    server_id = db.Column(db.Integer, db.ForeignKey('servers.id', ondelete='CASCADE'), primary_key=True)
+    state = db.Column(db.String(20), nullable=True)
+    candidate = db.Column(db.String(20), nullable=True)
+    candidate_rounds = db.Column(db.Integer, default=0)
+    since = db.Column(db.DateTime, nullable=True)
+    checked_at = db.Column(db.DateTime, nullable=True)        # last conclusive round
+    next_check_at = db.Column(db.DateTime, nullable=True)
+    alerted_state = db.Column(db.String(20), nullable=True)
+    notice_mode = db.Column(db.String(20), nullable=False, default='auto', server_default='auto')
+    evidence_json = db.Column(db.Text, nullable=True)
+    first_candidate_at = db.Column(db.DateTime, nullable=True)
+
+
 class AdminMFASetting(db.Model):
     """Per-admin MFA state: TOTP secret, confirmation and replay watermark."""
     __tablename__ = 'admin_mfa_settings'

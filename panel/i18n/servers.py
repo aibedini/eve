@@ -82,5 +82,18 @@ FA = {
 }
 FA.update({
     'Panel details from last synchronization': 'اطلاعات پنل از آخرین همگام‌سازی',
+    'Check servers from Iran and abroad': 'تست سرورها از ایران و خارج',
+    'Sends only the IP and port of enabled servers to check-host.net and Globalping every 5 minutes, and sends a Telegram alert when a server is filtered or loses its international connection.': 'فقط IP و پورت سرورهای فعال هر ۵ دقیقه به check-host.net و Globalping فرستاده می‌شود. وقتی سروری فیلتر شود یا ارتباطش با خارج قطع شود، هشدار تلگرام می‌آید.',
+    'Reachable': 'در دسترس',
+    'Iran access': 'ایران اکسس',
+    'Filtered in Iran': 'فیلتر در ایران',
+    'No response': 'بدون پاسخ',
+    'Not checked recently': 'اخیراً بررسی نشده',
+    'Message on the subscription page': 'پیام در صفحهٔ اشتراک',
+    'Automatic': 'خودکار',
+    'Do not show': 'نمایش نده',
+    'Always show: Iran access': 'همیشه نمایش بده: ایران اکسس',
+    'Always show: filtered in Iran': 'همیشه نمایش بده: فیلتر در ایران',
+    'Always show: problem on Hamrah-e Aval': 'همیشه نمایش بده: مشکل روی همراه اول',
 })
 register('servers', FA)
