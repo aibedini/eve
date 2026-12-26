@@ -925,6 +925,7 @@
                      data-inbounds="{{ inbound_statuses|default([])|tojson|forceescape }}"
                      data-checked-at="{{ inbound_checked_at|default('') }}"
                      data-lang="{{ 'fa' if is_fa else 'en' }}" aria-live="polite">
+                <p class="sub-reach-notice{% if not reach_notice %} hidden{% endif %}" id="sub-reach-notice" role="status">{{ reach_notice.text if reach_notice }}</p>
                 <button type="button" class="sub-inbound-toggle" id="sub-inbound-toggle" aria-expanded="false" aria-controls="sub-inbound-body">
                     <span class="sub-inbound-toggle-main"><strong>{{ 'وضعیت سرورها' if is_fa else 'Server status' }}</strong><span id="sub-inbound-counts"><span id="sub-inbound-active-count">{{ inbound_statuses|default([])|selectattr('state', 'equalto', 'active')|list|length }}</span> {{ 'متصل' if is_fa else 'connected' }} · <span id="sub-inbound-disabled-count">{{ inbound_statuses|default([])|selectattr('state', 'equalto', 'disabled')|list|length }}</span> {{ 'عدم اتصال' if is_fa else 'disconnected' }}</span></span>
                     <span class="sub-inbound-toggle-action"><span>{{ 'مشاهده وضعیت' if is_fa else 'View status' }}</span><svg id="sub-inbound-arrow" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="m19 9-7 7-7-7"/></svg></span>

@@ -2813,6 +2813,7 @@ from panel.adapters.xui import (  # noqa: F401
     v3_update_client,
 )
 
+from panel.services.reachability import is_public_tcp
 from panel.services.subscription import (  # noqa: F401
     build_panel_subscription_url,
     build_public_subscription_url,
@@ -3065,6 +3066,7 @@ def process_inbounds(inbounds, server, user, allowed_map='*', assignments=None, 
                 "protocol": inbound.get('protocol', ''),
                 "network": network,
                 "security": security,
+                "public_tcp": is_public_tcp(inbound),
                 "clients": processed_clients,
                 "client_count": len(processed_clients),
                 "active_count": _active_count,

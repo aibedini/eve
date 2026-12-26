@@ -17,6 +17,18 @@
 
 {% block content %}
 <div class="servers-section">
+    {% if is_superadmin %}
+    <div class="reachability-setting">
+        <label class="form-toggle-item reachability-toggle">
+            <div class="toggle-switch">
+                <input type="checkbox" id="reachability-enabled">
+                <span class="slider"></span>
+            </div>
+            <span>{{ _('Check servers from Iran and abroad') }}</span>
+        </label>
+        <small class="field-note">{{ _('Sends only the IP and port of enabled servers to check-host.net and Globalping every 5 minutes, and sends a Telegram alert when a server is filtered or loses its international connection.') }}</small>
+    </div>
+    {% endif %}
     <div class="servers-grid" id="servers-container">
     </div>
 </div>
@@ -89,6 +101,17 @@
                 <small id="server-allow-insecure-warning" class="field-note field-note-warn field-note-strong hidden">{{ _('Warning: Panel credentials will be sent over plaintext HTTP.') }}</small>
             </div>
 
+            <div class="form-group hidden" id="server-reachability-group">
+                <label>{{ _('Message on the subscription page') }}</label>
+                <select class="form-select" id="server-reachability-notice">
+                    <option value="auto">{{ _('Automatic') }}</option>
+                    <option value="off">{{ _('Do not show') }}</option>
+                    <option value="iran_access">{{ _('Always show: Iran access') }}</option>
+                    <option value="iran_blocked">{{ _('Always show: filtered in Iran') }}</option>
+                    <option value="mci_blocked">{{ _('Always show: problem on Hamrah-e Aval') }}</option>
+                </select>
+            </div>
+
             <label class="form-group form-toggle-item" style="cursor: pointer;">
                 <div class="toggle-switch">
                     <input type="checkbox" id="server-enabled" checked>
@@ -138,8 +161,48 @@
     let subscriptionOrderServerId = null;
     let subscriptionOrderItems = [];
     
-    document.addEventListener('DOMContentLoaded', loadServers);
-    
+    let reachabilityOn = false;
+
+    document.addEventListener('DOMContentLoaded', () => {
+        loadServers();
+        loadReachabilitySetting();
+    });
+
+    async function loadReachabilitySetting() {
+        if (USER_ROLE === 'reseller') return;
+        try {
+            const result = await (await fetch('/api/servers/reachability-settings', { cache: 'no-store' })).json();
+            reachabilityOn = result.enabled === true;
+        } catch (error) {
+            return;
+        }
+        const toggle = document.getElementById('reachability-enabled');
+        if (toggle) {
+            toggle.checked = reachabilityOn;
+            toggle.addEventListener('change', saveReachabilitySetting);
+        }
+        // The list may still be loading; rendering now would flash "No servers found".
+        if (servers.length) renderServers();
+    }
+
+    async function saveReachabilitySetting(event) {
+        const toggle = event.target;
+        try {
+            const response = await fetch('/api/servers/reachability-settings', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ enabled: toggle.checked })
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.error);
+            reachabilityOn = result.enabled;
+            renderServers();
+        } catch (error) {
+            toggle.checked = reachabilityOn;
+            showToast(error.message || _t('Error saving server'), 'error');
+        }
+    }
+
     async function loadServers() {
         try {
             const response = await fetch('/api/servers', { cache: 'no-store' });
@@ -234,6 +297,18 @@
             badges.appendChild(idBadge);
             badges.appendChild(createBadge(server.enabled ? _t('Enabled') : _t('Disabled'), `badge ${server.enabled ? 'active' : 'inactive'}`));
             if (isHidden) badges.appendChild(createBadge(_t('Hidden'), 'badge inactive'));
+            const reach = server.reachability;
+            if (reachabilityOn && reach && reach.state) {
+                const [label, kind] = reach.stale ? [_t('Not checked recently'), 'warning'] : {
+                    healthy: [_t('Reachable'), 'active'],
+                    iran_access: [_t('Iran access'), 'warning'],
+                    iran_blocked: [_t('Filtered in Iran'), 'inactive'],
+                    down: [_t('No response'), 'inactive']
+                }[reach.state];
+                const reachBadge = createBadge(label, `badge ${kind}`);
+                if (reach.checked_at) reachBadge.title = new Date(reach.checked_at).toLocaleString(document.documentElement.lang === 'fa' ? 'fa-IR' : 'en-US');
+                badges.appendChild(reachBadge);
+            }
             badges.appendChild(createBadge(server.panel_type || _t('Unknown'), 'badge panel-type'));
             if (server.has_api_token) {
                 const v3b = createBadge('🔑 ' + _t('v3 (Token)'), 'badge active');
@@ -568,6 +643,7 @@
         clearApiTokenRequested = false;
 
         document.getElementById('server-enabled').checked = true;
+        document.getElementById('server-reachability-group').classList.add('hidden');
         updateInsecureUi();
         document.getElementById('modal-title').textContent = _t('Add Server');
         document.getElementById('server-modal').classList.remove('hidden');
@@ -603,6 +679,8 @@
         updateInsecureUi();
 
         document.getElementById('server-enabled').checked = server.enabled;
+        document.getElementById('server-reachability-group').classList.remove('hidden');
+        document.getElementById('server-reachability-notice').value = server.reachability?.notice_mode || 'auto';
         document.getElementById('modal-title').textContent = _t('Edit Server');
         document.getElementById('server-modal').classList.remove('hidden');
     }
@@ -640,6 +718,7 @@
             sub_port: sub_port ? parseInt(sub_port) : null,
             allow_insecure: allowInsecure
         };
+        if (id) data.reachability_notice = document.getElementById('server-reachability-notice').value;
         if (clearApiTokenRequested) data.clear_api_token = true;
         // Only send password when creating, or when user explicitly sets a new password.
         if (!id || password) {

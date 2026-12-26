@@ -92,16 +92,16 @@ def enqueue_diagnostic_mtr(link, cycles=MTR_JOB_CYCLES, ttl_minutes=MTR_JOB_TTL_
     return jobs
 
 
-def bnqo_send_telegram_alert(text):
+def bnqo_send_telegram_alert(text, release_db=False):
     """Deliver a BNQO alert to every enabled global admin via the central bot.
-    Same delivery machinery as the pulse alerts (panel/jobs/schedulers.py)."""
+    Same delivery machinery as the pulse alerts (panel/jobs/schedulers.py).
+
+    Returns (messages delivered, admins with a Telegram id). ``release_db`` ends
+    the read transaction before the Telegram requests."""
     from app import _telegram_bot_api_client, app  # deferred: app-level helper, avoids circular import
     if not (text or '').strip():
-        return
-    bot = _notification_bot_for_reseller(None)
-    if bot is None:
-        return
-    api = _telegram_bot_api_client(bot)
+        return 0, 0
+    chats = []
     for admin in Admin.query.filter_by(enabled=True).all():
         role = str(admin.role or '').lower()
         if not (admin.is_superadmin or role in ('admin', 'superadmin')):
@@ -112,10 +112,23 @@ def bnqo_send_telegram_alert(text):
                 continue
         except (TypeError, ValueError):
             continue
+        chats.append((admin.id, chat_id))
+    if not chats:
+        return 0, 0
+    bot = _notification_bot_for_reseller(None)
+    if bot is None:
+        return 0, len(chats)
+    api = _telegram_bot_api_client(bot)
+    if release_db:
+        db.session.commit()
+    delivered = 0
+    for admin_id, chat_id in chats:
         try:
             api.send_message(chat_id, text)
+            delivered += 1
         except Exception as exc:
-            app.logger.warning('[bnqo] alert to admin %s failed: %s', admin.id, exc)
+            app.logger.warning('[bnqo] alert to admin %s failed: %s', admin_id, exc)
+    return delivered, len(chats)
 
 
 def _recent_windows(link_id, direction, limit, source='udp'):

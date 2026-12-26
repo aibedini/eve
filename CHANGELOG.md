@@ -11,6 +11,17 @@
 
 - Long manual and backup configuration links are shortened to two lines instead of being cut at the edge. Copy and QR still use the whole link.
 
+## [2.28.3] - 2026-12-26
+
+### Added
+
+- Eve can test every enabled server from Iran and from abroad every five minutes and tell apart a filtered server, a server that lost its international connection ("Iran access") and a server that is down. A change is confirmed by repeated rounds and a second source before the superadmins get a Telegram alert, and recovery is reported too. The tests are off by default: the switch is on the Servers page. Only the IP and port of enabled servers are sent, to check-host.net and Globalping.
+- The subscription page shows a message in the server status section while a server is filtered or on Iran access, and removes it after recovery. Each server can turn the message off or show a fixed one, including a problem on Hamrah-e Aval, which these tests cannot detect.
+
+### Upgrade
+
+- Adds the `server_reachability` table. The migration runs with the normal update.
+
 ## [2.28.1] - 2026-12-26
 
 ### Fixed
