@@ -1,12 +1,23 @@
 ﻿# Changelog - Eve
 
-## [2.28.2] - 2026-12-26
+## [2.28.4] - 2026-12-26
 
 ### Fixed
 
 - A panel read that takes longer than its polling interval now earns a pause as long as itself, up to the warm interval (10 seconds), so slow reads no longer run back to back and take processor time from account operations. A change made from Eve still makes the panel due at once; an open dashboard alone does not.
 - While an account operation is running, the background service starts no new panel reads (for at most 30 seconds in a row), so renewals and other changes are not slowed down by refresh work. Reads already under way finish, and reads the operation itself asks for are not held.
 - A queued renewal now reports its result as soon as it is verified and recorded, and updates the server's cached data afterwards, which on large servers took 10 to 25 seconds of the wait. The dashboard keeps the renewed values on screen until the server data carries them; reloading the page in those seconds can show the previous ones. If the update fails, the server is read again.
+
+## [2.28.3] - 2026-12-26
+
+### Added
+
+- Eve can test every enabled server from Iran and from abroad every five minutes and tell apart a filtered server, a server that lost its international connection ("Iran access") and a server that is down. A change is confirmed by repeated rounds and a second source before the superadmins get a Telegram alert, and recovery is reported too. The tests are off by default: the switch is on the Servers page. Only the IP and port of enabled servers are sent, to check-host.net and Globalping.
+- The subscription page shows a message in the server status section while a server is filtered or on Iran access, and removes it after recovery. Each server can turn the message off or show a fixed one, including a problem on Hamrah-e Aval, which these tests cannot detect.
+
+### Upgrade
+
+- Adds the `server_reachability` table. The migration runs with the normal update.
 
 ## [2.28.1] - 2026-12-26
 

@@ -2921,6 +2921,10 @@ def ensure_background_threads_started():
     from panel.jobs.bnqo import bnqo_scheduler_worker  # deferred: keeps module import light
     _start_worker('bnqo_scheduler', bnqo_scheduler_worker, singleton=True)
 
+    # Singleton: server reachability from Iran and abroad (opt-in setting).
+    from panel.jobs.reachability import reachability_worker  # deferred: keeps module import light
+    _start_worker('reachability', reachability_worker, singleton=True)
+
 if not os.environ.get('DISABLE_BACKGROUND_THREADS'):
     # Start threads on module import (works under gunicorn as well)
     ensure_background_threads_started()

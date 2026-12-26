@@ -12,14 +12,15 @@ from werkzeug.utils import secure_filename
 from panel.extensions import db, limiter
 from panel.models import (
     Admin, AdminMFASetting, AuditLog, ClientOperation, ClientOwnership,
-    PriceTier, PulseRun, RenewalEvent, Server, SystemConfig, Transaction,
-    UsageCounterState, UsageDaily, UsageHourly, announcement_servers,
+    PriceTier, PulseRun, RenewalEvent, Server, ServerReachability, SystemConfig, SystemSetting,
+    Transaction, UsageCounterState, UsageDaily, UsageHourly, announcement_servers,
 )
 from panel.routes.common import (
     current_admin, current_permissions, login_required, paginate_query,
     permission_required, step_up_required, superadmin_required, user_management_required,
 )
 from panel.security import InsecurePanelTransportError, enforce_panel_transport
+from panel.services import reachability
 from panel.services.client_operations import resolve_client_operation
 from panel.services.sessions import SESSION_TOKEN_KEY, revoke_other_sessions
 
@@ -548,9 +549,15 @@ def get_servers():
         if sid > 0:
             status_map[sid] = st
 
+    reach = None
+    if user.role != 'reseller':
+        reach = reachability.admin_payload([s.id for s in servers])
+
     payload = []
     for s in servers:
         item = s.to_dict()
+        if reach is not None:
+            item['reachability'] = reach.get(s.id)
         st = status_map.get(int(s.id)) or {}
         item.update({
             'online_count': st.get('online_count'),
@@ -575,6 +582,32 @@ def get_servers():
     resp.headers['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'
     resp.headers['Pragma'] = 'no-cache'
     return resp
+
+
+@bp.route('/api/servers/reachability-settings', methods=['GET'])
+@login_required
+def get_reachability_settings():
+    if db.session.get(Admin, session['admin_id']).role == 'reseller':
+        return jsonify({'success': False, 'error': 'Forbidden'}), 403
+    return jsonify({'success': True, 'enabled': reachability.checks_enabled()})
+
+
+@bp.route('/api/servers/reachability-settings', methods=['PUT'])
+@permission_required('servers.write')
+def save_reachability_settings():
+    from app import _log_audit  # deferred: app-level helper, avoids circular import
+    enabled = (request.get_json(silent=True) or {}).get('enabled')
+    if not isinstance(enabled, bool):
+        return jsonify({'success': False, 'error': 'enabled must be true or false'}), 400
+    row = db.session.get(SystemSetting, reachability.SETTING)
+    if row is None:
+        row = SystemSetting(key=reachability.SETTING)
+        db.session.add(row)
+    row.value = 'true' if enabled else 'false'
+    _log_audit('settings.reachability_checks',
+               actor=db.session.get(Admin, session.get('admin_id')), meta={'enabled': enabled})
+    db.session.commit()
+    return jsonify({'success': True, 'enabled': enabled})
 
 
 @bp.route('/api/servers/inbounds', methods=['GET'])
@@ -789,6 +822,9 @@ def update_server(server_id):
     from panel.adapters.xui import invalidate_xui_caches
     server = Server.query.get_or_404(server_id)
     data = request.json
+    notice_mode = data.get('reachability_notice')
+    if 'reachability_notice' in data and notice_mode not in reachability.NOTICE_MODES:
+        return jsonify({"success": False, "error": "Invalid subscription page message"}), 400
     old_host = server.host
     old_username = server.username
     old_allow_insecure = bool(server.allow_insecure)
@@ -833,6 +869,12 @@ def update_server(server_id):
         _tok = (data.get("api_token") or "").strip()
         if _tok:
             server.api_token = encrypt_server_password(_tok)
+    if notice_mode is not None:
+        row = db.session.get(ServerReachability, server.id)
+        if row is None:
+            row = ServerReachability(server_id=server.id)
+            db.session.add(row)
+        row.notice_mode = notice_mode
     db.session.commit()
     security_fields_changed = (
         old_host != server.host
@@ -899,6 +941,7 @@ def delete_server(server_id):
         UsageDaily.query.filter_by(server_id=server_id).delete(synchronize_session=False)
         RenewalEvent.query.filter_by(server_id=server_id).delete(synchronize_session=False)
         PriceTier.query.filter_by(server_id=server_id).delete(synchronize_session=False)
+        ServerReachability.query.filter_by(server_id=server_id).delete(synchronize_session=False)
         Transaction.query.filter_by(server_id=server_id).update(
             {Transaction.server_id: None},
             synchronize_session=False
