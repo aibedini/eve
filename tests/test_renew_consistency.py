@@ -46,7 +46,9 @@ import app as app_module  # noqa: E402
 from app import (  # noqa: E402
     Admin,
     ClientOperation,
+    ClientOwnership,
     GLOBAL_SERVER_DATA,
+    Package,
     Server,
     Transaction,
     app,
@@ -166,6 +168,8 @@ class RenewConsistencyTests(unittest.TestCase):
         refresh_jobs.REFRESH_BACKOFF.clear()
         Transaction.query.delete()
         ClientOperation.query.delete()
+        ClientOwnership.query.delete()
+        Package.query.delete()
         Server.query.delete()
         Admin.query.delete()
         db.session.commit()
@@ -1140,6 +1144,60 @@ class RenewConsistencyTests(unittest.TestCase):
             idempotency_key='renew-op-unapplied').one()
         self.assertIn(operation.state, ('needs_reconciliation', 'failed', 'panel_applied'))
         self.assertEqual(self.sms_fire.call_count, 1)
+
+    def _reseller_renewal_with_a_failed_write(self, failure, key, *, lang='en'):
+        """A paid reseller renewal whose panel update comes back as ``failure``."""
+        reseller = Admin(username='shop', password_hash='x', role='reseller',
+                         credit=1000, enabled=True)
+        package = Package(name='month', days=30, volume=20, price=400,
+                          reseller_price=400, reseller_cost_mode='manual')
+        db.session.add_all([reseller, package])
+        db.session.commit()
+        db.session.add(ClientOwnership(reseller_id=reseller.id, server_id=self.server.id,
+                                       inbound_id=INBOUND_ID, client_email=EMAIL))
+        db.session.commit()
+        with self.http.session_transaction() as sess:
+            sess.update(admin_id=reseller.id, role='reseller', is_superadmin=False)
+        self._seed_cache(cap=5 * GB, age_seconds=0)
+        self.panel.cap = 5 * GB
+
+        with mock.patch.object(xui_adapter, 'v3_update_client_result',
+                               return_value=failure), \
+                mock.patch.object(app_module, '_get_panel_ui_lang', return_value=lang):
+            status, payload = self._renew_response(
+                mode='package', package_id=package.id, free=False, operation_id=key)
+
+        db.session.expire_all()
+        operation = ClientOperation.query.filter_by(idempotency_key=key).one()
+        return str(status), payload, operation, db.session.get(Admin, reseller.id).credit
+
+    def test_a_refused_write_fails_the_operation_and_returns_the_credit(self):
+        refusal = xui_adapter.classify_mutation_result(
+            False, {'success': False, '_eve_http_status': 403},
+            'Empty response (status 403)', may_be_partial=True)
+        for lang, wording in (('en', 'nothing was applied'), ('fa', 'چیزی اعمال نشد')):
+            with self.subTest(lang=lang):
+                if lang == 'fa':
+                    self.doCleanups()
+                    self.setUp()
+                status, payload, operation, credit = self._reseller_renewal_with_a_failed_write(
+                    refusal, 'renew-op-refused-' + lang, lang=lang)
+                self.assertEqual(status, '400', payload)
+                self.assertIn(wording, payload['error'])
+                self.assertIn('HTTP 403', payload['error'])
+                self.assertIn('Empty response (status 403)', payload['error'])
+                self.assertEqual(operation.state, 'failed')
+                self.assertEqual(credit, 1000)
+                self.assertEqual(Transaction.query.count(), 0)
+
+    def test_a_write_with_an_unknown_outcome_keeps_the_credit_reserved(self):
+        lost = xui_adapter.classify_mutation_result(
+            False, None, 'read timed out', may_be_partial=True)
+        _status, payload, operation, credit = self._reseller_renewal_with_a_failed_write(
+            lost, 'renew-op-lost')
+        self.assertEqual(operation.state, 'needs_reconciliation', payload)
+        self.assertEqual(credit, 600)
+        self.assertEqual(Transaction.query.count(), 0)
 
     def test_recheck_recovery_does_not_repeat_business_or_panel_mutations(self):
         self._seed_cache(cap=5 * GB, up=0, down=0, age_seconds=0)

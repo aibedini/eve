@@ -238,7 +238,7 @@ MAPPING = (
     )),
     ('panel/adapters/xui.py', (
         ['tests.test_3xui_compat', 'tests.test_panel_capabilities',
-         'tests.test_renew_membership_enable'],
+         'tests.test_renew_membership_enable', 'tests.test_xui_csrf_session'],
         ['tests.test_regression_matrix', 'tests.test_renew_enable',
          'tests.test_renew_activation_layers'],
     )),

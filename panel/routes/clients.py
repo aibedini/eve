@@ -2556,7 +2556,13 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                 _mutation_result = xui_adapter.v3_update_client_result(
                     server, session_obj, email, target_client)
                 if not _mutation_result.ok:
-                    _write_may_be_partial = True
+                    # A 403 is refused before the panel touches anything: the
+                    # operation can fail and refund instead of waiting for a human.
+                    _refused = _mutation_result.http_status == 403
+                    if _refused:
+                        write_attempted = False
+                    else:
+                        _write_may_be_partial = True
                     _intent_context['mutation_evidence'].update(
                         accepted=False if _mutation_result.transport_ok else None,
                         rejected=bool(_mutation_result.transport_ok and not _mutation_result.panel_success),
@@ -2564,7 +2570,13 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                         source_endpoint='/panel/api/clients/update/{email}')
                     prepare_client_operation_expected(client_operation, _expected_intent,
                                                       context=_intent_context)
-                    errors.append(f"v3 update: {_mutation_result.error}")
+                    _detail = f"v3 update: {_mutation_result.error}"
+                    if _refused:
+                        _detail = (("پنل تغییر را رد کرد (HTTP 403) و چیزی اعمال نشد: %s"
+                                    if panel_is_fa else
+                                    "The panel refused the change (HTTP 403); nothing was applied: %s")
+                                   % _detail)
+                    errors.append(_detail)
                     break
                 # v3 renames the client to the space-free email on the panel during
                 # the update, so every later lookup (reset, verify) and the success
