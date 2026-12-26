@@ -109,7 +109,7 @@ def _observe(port, first, ping):
     return reachability.classify(iran, abroad)
 
 
-def _apply(server_id, observed, evidence, probes, sleep, now):
+def _apply(server_id, observed, evidence, probes, sleep, now, interval):
     """Advance one server's state machine; True when its confirmed state changed."""
     row = db.session.get(ServerReachability, server_id)
     if row is None:
@@ -130,7 +130,7 @@ def _apply(server_id, observed, evidence, probes, sleep, now):
             return observed
         return answer
 
-    changed = reachability.advance(work, observed, confirm, now)
+    changed = reachability.advance(work, observed, confirm, now, interval)
     row = db.session.get(ServerReachability, server_id)
     if row is None:  # deleted meanwhile
         return False
@@ -189,6 +189,7 @@ def reachability_tick(now=None, probes=reachability_probes, sleep=time.sleep):
     """One pass over the due servers. Does nothing unless the checks are enabled."""
     from app import _add_health_log, app  # deferred: app-level helpers, avoids circular import
     enabled = reachability.checks_enabled()
+    interval = timedelta(minutes=reachability.check_minutes())
     db.session.commit()
     if not enabled:
         return
@@ -236,7 +237,7 @@ def reachability_tick(now=None, probes=reachability_probes, sleep=time.sleep):
             observed = _observe(port, first.get(server_id), pings.get(server_id))
             evidence = {'ip': ip, 'port': port, 'first': first.get(server_id),
                         'ping': pings.get(server_id)}
-            if _apply(server_id, observed, evidence, probes, sleep, now):
+            if _apply(server_id, observed, evidence, probes, sleep, now, interval):
                 state = db.session.get(ServerReachability, server_id).state
                 db.session.commit()
                 _add_health_log('critical' if state in _BAD_STATES else 'info', 'server',

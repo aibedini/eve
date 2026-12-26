@@ -25,6 +25,11 @@ from panel.routes import subscription_pages  # noqa: E402
 from panel.services import reachability as service  # noqa: E402
 
 NOW = datetime(2026, 1, 1, 12, 0)
+HOUR = timedelta(hours=1)
+
+
+def advance(row, observed, confirm, now, interval=HOUR):
+    return service.advance(row, observed, confirm, now, interval)
 
 
 def new_row(**values):
@@ -48,33 +53,50 @@ class LogicTests(unittest.TestCase):
 
     def test_one_bad_round_never_changes_state(self):
         row = new_row(state='healthy', checked_at=NOW)
-        self.assertFalse(service.advance(row, 'down', self.fail, NOW))
+        self.assertFalse(advance(row, 'down', self.fail, NOW))
         self.assertEqual((row.state, row.checked_at), ('healthy', NOW))
         self.assertEqual(row.next_check_at, NOW + timedelta(seconds=60))
-        service.advance(row, 'healthy', self.fail, NOW)
+        advance(row, 'healthy', self.fail, NOW)
         self.assertIsNone(row.candidate)
 
     def test_two_rounds_and_agreement_commit(self):
         row = new_row(state='healthy')
-        service.advance(row, 'iran_access', self.fail, NOW)
+        advance(row, 'iran_access', self.fail, NOW)
         later = NOW + timedelta(minutes=1)
-        self.assertTrue(service.advance(row, 'iran_access', lambda: 'iran_access', later))
+        self.assertTrue(advance(row, 'iran_access', lambda: 'iran_access', later))
         self.assertEqual((row.state, row.since, row.checked_at, row.candidate),
                          ('iran_access', NOW, later, None))
 
     def test_disagreement_and_inconclusive_keep_state(self):
         row = new_row(state='healthy')
-        service.advance(row, 'down', self.fail, NOW)
-        self.assertFalse(service.advance(row, 'down', lambda: 'healthy', NOW))
+        advance(row, 'down', self.fail, NOW)
+        self.assertFalse(advance(row, 'down', lambda: 'healthy', NOW))
         self.assertEqual((row.state, row.candidate_rounds), ('healthy', 2))
-        self.assertEqual(row.next_check_at, NOW + timedelta(minutes=5))
-        self.assertFalse(service.advance(row, None, self.fail, NOW))
+        self.assertEqual(row.next_check_at, NOW + timedelta(minutes=15))
+        self.assertFalse(advance(row, None, self.fail, NOW))
         self.assertEqual((row.state, row.candidate, row.checked_at), ('healthy', 'down', None))
 
     def test_unavailable_second_source_needs_four_rounds(self):
         row = new_row(state='healthy')
-        results = [service.advance(row, 'down', lambda: None, NOW) for _ in range(4)]
+        results = [advance(row, 'down', lambda: None, NOW) for _ in range(4)]
         self.assertEqual(results, [False, False, False, True])
+
+    def test_interval_applies_to_healthy_results_only(self):
+        def due(row, observed, confirm=None, interval=HOUR):
+            advance(row, observed, confirm or self.fail, NOW, interval)
+            return row.next_check_at - NOW
+
+        quarter = timedelta(minutes=15)
+        for interval in (quarter, timedelta(minutes=30), HOUR):
+            self.assertEqual(due(new_row(state='healthy'), 'healthy', interval=interval), interval)
+            for state in ('iran_access', 'iran_blocked', 'down'):
+                self.assertEqual(due(new_row(state=state), state, interval=interval), quarter)
+        self.assertEqual(due(new_row(state='healthy'), None), quarter)
+        self.assertEqual(due(new_row(state='down'), 'healthy'), timedelta(seconds=60))
+        pending = {'candidate': 'healthy', 'candidate_rounds': 1, 'first_candidate_at': NOW}
+        self.assertEqual(due(new_row(state='down', **pending), 'healthy', lambda: 'healthy'), HOUR)
+        pending['candidate'] = 'down'
+        self.assertEqual(due(new_row(state='healthy', **pending), 'down', lambda: 'down'), quarter)
 
     def test_choose_port(self):
         def inbound(port, clients, **extra):
@@ -252,10 +274,18 @@ class TickTests(DatabaseCase):
 
     def tick(self, rounds=1):
         for _ in range(rounds):
-            self.clock += timedelta(minutes=6)
+            self.clock += timedelta(minutes=16)
             job.reachability_tick(now=self.clock, probes=self.probes, sleep=lambda _s: None)
         db.session.expire_all()
         return db.session.get(ServerReachability, self.server_id)
+
+    def test_chosen_interval_schedules_healthy_servers(self):
+        self.enable()
+        db.session.add(SystemSetting(key=service.INTERVAL_SETTING, value='60'))
+        db.session.commit()
+        self.probes.second = {'iran': UP, 'abroad': UP}
+        row = self.tick(2)
+        self.assertEqual((row.state, row.next_check_at), ('healthy', self.clock + HOUR))
 
     def test_setting_off_by_default_makes_no_calls(self):
         self.assertFalse(service.checks_enabled())
@@ -357,7 +387,7 @@ class RouteTests(DatabaseCase):
         self.assertIsNone(notice())  # checks are off
         self.enable()
         self.assertEqual(notice(), {'state': 'iran_access', 'text': self.TEXT})
-        self.row(checked_at=NOW - timedelta(minutes=31))
+        self.row(checked_at=NOW - timedelta(minutes=46))
         self.assertIsNone(notice())
         self.row(state='down', checked_at=NOW)
         self.assertIsNone(notice())
@@ -418,6 +448,51 @@ class RouteTests(DatabaseCase):
         self.assertTrue(items)
         self.assertNotIn('reachability', items[0])
         self.assertEqual(self.client(reseller).get('/api/servers/reachability-settings').status_code, 403)
+
+    def test_stale_allows_for_a_long_interval(self):
+        def stale(age):
+            self.row(state='healthy', checked_at=NOW - timedelta(minutes=age))
+            return service.admin_payload([self.server_id], now=NOW)[self.server_id]['stale']
+
+        self.assertEqual(service.check_minutes(), 15)
+        self.assertEqual((stale(45), stale(46)), (False, True))
+        setting = SystemSetting(key=service.INTERVAL_SETTING, value='60')
+        db.session.add(setting)
+        db.session.commit()
+        self.assertEqual((stale(120), stale(121)), (False, True))
+        for value in ('5', 'often', ''):
+            setting.value = value
+            db.session.commit()
+            self.assertEqual(service.check_minutes(), 15, value)
+
+    def test_interval_setting_route(self):
+        client = self.client()
+        url = '/api/servers/reachability-settings'
+        for body in ({}, {'minutes': 5}, {'minutes': '30'}, {'minutes': True},
+                     {'enabled': 'yes', 'minutes': 30}, [30]):
+            response = client.put(url, json=body)
+            self.assertEqual(response.headers.get('X-Eve-Status'), '400', body)
+        self.assertEqual(service.check_minutes(), 15)
+
+        later = datetime.utcnow() + timedelta(minutes=55)
+        self.row(state='healthy', checked_at=datetime.utcnow(), next_check_at=later)
+        response = client.put(url, json={'minutes': 30})
+        self.assertEqual((response.json['minutes'], response.json['enabled']), (30, False))
+        db.session.expire_all()
+        pulled = self.row().next_check_at
+        self.assertLessEqual(pulled, datetime.utcnow() + timedelta(minutes=30))
+        self.assertGreater(pulled, datetime.utcnow() + timedelta(minutes=29))
+        client.put(url, json={'minutes': 60})
+        db.session.expire_all()
+        self.assertEqual(self.row().next_check_at, pulled)  # never pushed back
+
+        response = client.get(url)
+        self.assertEqual((response.json['minutes'], response.json['servers']), (60, {}))
+        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        client.put(url, json={'enabled': True})
+        servers = client.get(url).json['servers']
+        self.assertEqual((servers[str(self.server_id)]['state'],
+                          servers[str(self.server_id)]['stale']), ('healthy', False))
 
     def test_notice_mode_and_setting_routes(self):
         client = self.client()
