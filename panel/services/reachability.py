@@ -122,7 +122,8 @@ def is_public_tcp(inbound):
     """True when a raw panel inbound accepts TCP on a public address.
 
     Computed while the raw inbound is at hand, so the cached copy (which resellers
-    can read) carries a yes/no instead of the bind address.
+    can read) carries a yes/no instead of the bind address. An inbound with a
+    ``nodeId`` runs on a remote 3x-ui node, not on this server's address.
     """
     stream = inbound.get('streamSettings')
     if isinstance(stream, str):
@@ -132,14 +133,18 @@ def is_public_tcp(inbound):
             stream = None
     network = str((stream or {}).get('network') or 'tcp') if isinstance(stream, dict) else 'tcp'
     listen = str(inbound.get('listen') or '').strip().lower()
-    return not (listen.startswith(('127.', '/', '@')) or listen in ('::1', '[::1]', 'localhost')
+    remote = str(inbound.get('nodeId') or 0).strip() not in ('', '0')
+    return not (remote or listen.startswith(('127.', '/', '@')) or listen in ('::1', '[::1]', 'localhost')
                 or str(inbound.get('protocol') or '').lower() in _UDP_PROTOCOLS
                 or network.lower() in _UDP_NETWORKS)
 
 
-def choose_port(server_id, inbounds):
-    """The TCP port most of this server's clients use, or None (cached inbounds)."""
-    best = None
+def choose_ports(server_id, inbounds, prefer=None, limit=3):
+    """Up to ``limit`` TCP ports of this server to test (cached inbounds).
+
+    The ports most clients use come first; ``prefer`` leads while it is still one of them.
+    """
+    clients = {}
     for inbound in inbounds or []:
         try:
             if (int(inbound.get('server_id')) != int(server_id) or not inbound.get('enable')
@@ -148,12 +153,10 @@ def choose_port(server_id, inbounds):
             port = int(inbound.get('port'))
         except (AttributeError, TypeError, ValueError):
             continue
-        if not 1 <= port <= 65535:
-            continue
-        rank = (-_clients(inbound), port)
-        if best is None or rank < best:
-            best = rank
-    return best[1] if best else None
+        if 1 <= port <= 65535:
+            clients[port] = max(clients.get(port, 0), _clients(inbound))
+    ports = sorted(clients, key=lambda port: (port != prefer, -clients[port], port))
+    return ports[:limit]
 
 
 def target_ip(host):

@@ -6,6 +6,12 @@
 
 - When several panels share one 3x-ui node, a client is now listed only on the server it belongs to, not once for every panel attached to the node.
 
+## [2.28.8] - 2026-12-26
+
+### Fixed
+
+- A healthy server is no longer reported as "No response" because of one closed port. Inbounds that run on a separate 3x-ui node are left out of the tests from Iran and abroad, and when a port is closed while the server still answers ping, up to two of its other ports are tested before a verdict.
+
 ## [2.28.7] - 2026-12-26
 
 ### Fixed

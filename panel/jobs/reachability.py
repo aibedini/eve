@@ -35,12 +35,8 @@ def _evidence(row):
         return {}
 
 
-def _last_port(row):
-    return _evidence(row).get('port')
-
-
 def _due_servers(now):
-    """Create missing rows and return [(id, name, host, last port)] of the due servers."""
+    """Create missing rows; return [(id, name, host, last port, state)] of the due servers."""
     servers = Server.query.filter(Server.enabled.is_(True)).all()
     rows = {row.server_id: row for row in ServerReachability.query.all()}
     due = []
@@ -53,7 +49,7 @@ def _due_servers(now):
         next_check = row.next_check_at if row else None
         if next_check is None or next_check <= now:
             due.append((next_check or datetime.min, server.id, server.name, server.host,
-                        _last_port(row)))
+                        _evidence(row).get('port'), row.state if row else None))
     db.session.commit()
     return [item[1:] for item in sorted(due, key=lambda item: item[:2])[:MAX_PER_TICK]]
 
@@ -93,6 +89,34 @@ def _probe_round(probes, sleep, jobs, nodes):
 
 def _regions(counts):
     return reachability.region(*counts['iran']), reachability.region(*counts['abroad'])
+
+
+def _try_other_ports(probes, sleep, nodes, targets, spare, first, pings):
+    """A closed port is not a dead server: while ping answers, test its other ports.
+
+    Updates ``targets`` and ``first`` with the first port that is not cut from both
+    sides. All cut leaves the first port's result; an unanswered port leaves none.
+    """
+    cut = ('cut', 'cut')
+    hunting = [server_id for server_id, ports in spare.items()
+               if ports and server_id in first and server_id in pings
+               and _regions(first[server_id]) == cut and 'up' in _regions(pings[server_id])]
+    unanswered = set()
+    while hunting:
+        jobs = {server_id: ('tcp', targets[server_id][1], spare[server_id].pop(0))
+                for server_id in hunting}
+        results = _probe_round(probes, sleep, jobs, nodes)[1]
+        for server_id, job in jobs.items():
+            counts = results.get(server_id)
+            if counts is None:
+                unanswered.add(server_id)
+            elif _regions(counts) != cut:
+                targets[server_id], first[server_id] = job, counts
+                unanswered.discard(server_id)
+                hunting.remove(server_id)
+        hunting = [server_id for server_id in hunting if spare[server_id]]
+    for server_id in unanswered:
+        del first[server_id]  # not every port is known to be closed: no verdict
 
 
 def _observe(port, first, ping):
@@ -203,15 +227,19 @@ def reachability_tick(now=None, probes=reachability_probes, sleep=time.sleep):
     if not servers:
         return
     known = {str(item.get('server_id')) for item in inbounds}
-    targets, names = {}, {}
-    for server_id, name, host, last_port in servers:
+    targets, spare, names = {}, {}, {}
+    for server_id, name, host, last_port, state in servers:
         ip = reachability.target_ip(host)
         if ip is None:
             _postpone(server_id, now + timedelta(minutes=30))
             continue
-        port = reachability.choose_port(server_id, inbounds)
-        if port is None and str(server_id) not in known:
-            port = last_port  # the panel is unreadable, which is when this check matters
+        # Stay on the port that last worked; a server that is down starts over.
+        ports = reachability.choose_ports(server_id, inbounds,
+                                          prefer=None if state == 'down' else last_port)
+        if not ports and last_port and str(server_id) not in known:
+            ports = [last_port]  # the panel is unreadable, which is when this check matters
+        port = ports[0] if ports else None
+        spare[server_id] = ports[1:]
         targets[server_id] = ('tcp' if port else 'ping', ip, port)
         names[server_id] = name
     if not targets:
@@ -231,6 +259,7 @@ def reachability_tick(now=None, probes=reachability_probes, sleep=time.sleep):
         if kind == 'tcp' and server_id in first and 'cut' in _regions(first[server_id])
     }
     pings = _probe_round(probes, sleep, ping_jobs, nodes)[1] if ping_jobs else {}
+    _try_other_ports(probes, sleep, nodes, targets, spare, first, pings)
 
     for server_id, (_kind, ip, port) in targets.items():
         try:
