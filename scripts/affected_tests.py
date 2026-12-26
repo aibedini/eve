@@ -366,6 +366,14 @@ MAPPING = (
         ['tests.test_subscription_page_layout'],
         ['tests.test_i18n_pages'],
     )),
+    ('panel/services/manual_setup.py', (
+        ['tests.test_manual_setup'],
+        ['tests.test_subscription_page_layout'],
+    )),
+    ('static/sub-manual-setup.js', (
+        ['tests.test_manual_setup'],
+        ['tests.test_ui_design_system', 'tests.test_i18n_pages'],
+    )),
     ('static/server-access-selector.js', (
         # The selector shared by the Users and Subscription Manager pages; its
         # behaviour is covered by tests/server-access-selector.test.js (node --test).

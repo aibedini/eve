@@ -48,7 +48,8 @@ PAGES = {
 EXTRA_SOURCE_FILES = {
     'admins': ['static/server-access-selector.js'],
     'dashboard': ['static/dashboard.js'],
-    'sub_manager': ['static/sub-layout-editor.js', 'static/server-access-selector.js'],
+    'sub_manager': ['static/sub-layout-editor.js', 'static/sub-manual-setup.js',
+                    'static/server-access-selector.js'],
 }
 
 _spec = importlib.util.spec_from_file_location('i18n_scan', ROOT / 'scripts' / 'i18n_scan.py')

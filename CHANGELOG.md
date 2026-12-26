@@ -1,12 +1,23 @@
 ﻿# Changelog - Eve
 
-## [2.28.4] - 2026-12-26
+## [2.28.5] - 2026-12-26
 
 ### Fixed
 
 - A panel read that takes longer than its polling interval now earns a pause as long as itself, up to the warm interval (10 seconds), so slow reads no longer run back to back and take processor time from account operations. A change made from Eve still makes the panel due at once; an open dashboard alone does not.
 - While an account operation is running, the background service starts no new panel reads (for at most 30 seconds in a row), so renewals and other changes are not slowed down by refresh work. Reads already under way finish, and reads the operation itself asks for are not held.
 - A queued renewal now reports its result as soon as it is verified and recorded, and updates the server's cached data afterwards, which on large servers took 10 to 25 seconds of the wait. The dashboard keeps the renewed values on screen until the server data carries them; reloading the page in those seconds can show the previous ones. If the update fails, the server is read again.
+
+## [2.28.4] - 2026-12-26
+
+### Added
+
+- The subscription page shows the inbound name above each manual configuration link, so users can tell which inbound a config belongs to.
+- Sub Manager has a new "Manual setup" tab to edit the Persian and English guide and warning texts of the manual configuration box and to add tutorial or download links under the guide. An empty text hides its box.
+
+### Fixed
+
+- Long manual and backup configuration links are shortened to two lines instead of being cut at the edge. Copy and QR still use the whole link.
 
 ## [2.28.3] - 2026-12-26
 

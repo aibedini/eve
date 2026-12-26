@@ -601,6 +601,14 @@ def ordered_subscription_inbounds(server, inbounds):
     return [item for _, item in sorted(enumerate(inbounds or []), key=_key)]
 
 
+_PROTOCOL_ALIASES = {
+    'ss': 'shadowsocks',
+    'hy2': 'hysteria2',
+    'hysteria': 'hysteria2',
+    'tg': 'mtproto',
+}
+
+
 def _subscription_link_signature(link):
     """Return protocol, port and display remark without exposing credentials."""
     raw = str(link or '').strip()
@@ -616,12 +624,7 @@ def _subscription_link_signature(link):
     try:
         parsed = urlsplit(raw)
         protocol = (parsed.scheme or '').lower()
-        protocol = {
-            'ss': 'shadowsocks',
-            'hy2': 'hysteria2',
-            'hysteria': 'hysteria2',
-            'tg': 'mtproto',
-        }.get(protocol, protocol)
+        protocol = _PROTOCOL_ALIASES.get(protocol, protocol)
         if protocol == 'mtproto':
             port = (parse_qs(parsed.query).get('port') or [''])[0]
         else:
@@ -632,6 +635,44 @@ def _subscription_link_signature(link):
         return protocol, port, unquote(parsed.fragment or '').strip()
     except Exception:
         return '', '', ''
+
+
+def name_subscription_configs(configs, inbounds, client_email):
+    """Pair each link with the display name of the inbound it belongs to.
+
+    `inbounds` are the ones assigned to the subscriber, so no other name can leak.
+    """
+    email = str(client_email or '').strip()
+    known = []
+    for inbound in inbounds or []:
+        protocol = str(inbound.get('protocol') or '').strip().lower()
+        known.append((
+            str(inbound.get('remark') or inbound.get('tag') or '').strip(),
+            (_PROTOCOL_ALIASES.get(protocol, protocol), str(inbound.get('port') or '')),
+        ))
+
+    entries = []
+    for link in configs or []:
+        protocol, port, remark = _subscription_link_signature(link)
+        if email:
+            remark = re.sub(re.escape(email), '', remark, flags=re.IGNORECASE)
+        label = remark.strip('-_| \t\r\n')
+        name = max((n for n, _ in known if n and n.casefold() in label.casefold()), key=len, default='')
+        if not name:
+            matches = [n for n, signature in known if signature == (protocol, port)]
+            name = matches[0] if len(matches) == 1 else ''
+        entries.append({'name': name or label, 'label': label, 'link': link})
+
+    # External proxies of one inbound share its name; their own remarks tell them apart.
+    groups = {}
+    for entry in entries:
+        groups.setdefault(entry['name'], []).append(entry)
+    for name, group in groups.items():
+        labels = [entry['label'] for entry in group]
+        if name and len(group) > 1 and all(labels) and len(set(labels)) == len(labels):
+            for entry in group:
+                entry['name'] = entry['label']
+    return [{'name': entry['name'], 'link': entry['link']} for entry in entries]
 
 
 def sort_subscription_configs(configs, server, *, inbounds=None, sub_id=None):

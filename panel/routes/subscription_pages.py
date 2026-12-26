@@ -23,7 +23,7 @@ from panel.models import (
     UsageCounterState, UsageDaily,
 )
 from panel.routes.common import login_required
-from panel.services import subscription_details, subscription_layout, subscription_ping
+from panel.services import manual_setup, subscription_details, subscription_layout, subscription_ping
 from panel.services import lifecycle as lifecycle_service
 from panel.services import subscription_ended
 from panel.services.reachability import public_notice
@@ -43,6 +43,7 @@ from panel.services.subscription import (
     build_subscription_configs,
     clone_subscription_config_with_name,
     ensure_subscription_identity,
+    name_subscription_configs,
     fetch_subscription_last_connection,
     fetch_subscription_profile_metadata,
     render_fast_subscription,
@@ -1189,6 +1190,10 @@ def client_subscription(server_id, sub_id):
             package['is_comfort'] = bool(comfort_id and package.get('id') == comfort_id)
 
     subscription_details.remember_page(server, normalized_sub_id, client_payload, page_lang)
+    inbound_statuses = _assigned_inbound_statuses(live_inbounds, normalized_sub_id)
+    assigned_ids = {item['id'] for item in inbound_statuses}
+    manual_configs = name_subscription_configs(
+        configs, [item for item in live_inbounds or [] if item.get('id') in assigned_ids], client_email)
     return _private_subscription_page(
         client=client_payload,
         apps=apps_payload,
@@ -1203,7 +1208,8 @@ def client_subscription(server_id, sub_id):
         page_lang=page_lang,
         server_id=server_id,
         sub_id=normalized_sub_id,
-        inbound_statuses=_assigned_inbound_statuses(live_inbounds, normalized_sub_id),
+        inbound_statuses=inbound_statuses,
+        manual_configs=manual_configs,
         inbound_checked_at=datetime.now(timezone.utc).isoformat(),
         sub_layout=subscription_layout.page_layout(subscription_layout.load_layout()),
         reach_notice=public_notice(server_id, page_lang),
@@ -1221,7 +1227,8 @@ def _page_lang():
 
 
 def _private_subscription_page(**context):
-    _resp = make_response(render_template('subscription.html', **context))
+    _resp = make_response(render_template(
+        'subscription.html', manual_setup=manual_setup.page_content(context['page_lang']), **context))
     _resp.headers['Cache-Control'] = (
         'private, no-store, no-cache, must-revalidate, max-age=0')
     _resp.headers['Pragma'] = 'no-cache'

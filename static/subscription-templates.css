@@ -62,6 +62,7 @@ body[data-sub-template="minimal"] .sub-blocks .pkg-usage-row { color: #334155; }
 body[data-sub-template="minimal"] #renew-toggle-btn > span { color: #1e293b !important; }
 body[data-sub-template="minimal"] #renew-body > div { border-top-color: #eef0f5 !important; }
 body[data-sub-template="minimal"] #renew-body p { color: #64748b !important; }
+body[data-sub-template="minimal"] #sec-config .announcement-action-button { color: #1e293b; }
 body[data-sub-template="minimal"] .qr-open-btn { background: #eef0f6; color: #334155; border-color: #e4e8f0; }
 body[data-sub-template="minimal"] .sub-blocks .bg-card span.bg-card { background: #ffffff; }
 body[data-sub-template="minimal"] .pwa-nav {
