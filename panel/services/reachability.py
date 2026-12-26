@@ -16,8 +16,11 @@ STATES = ('healthy', 'iran_access', 'iran_blocked', 'down')
 NOTICE_MODES = ('auto', 'off', 'iran_access', 'iran_blocked', 'mci_blocked')
 # Opt-in: the checks send server IPs and ports to outside services.
 SETTING = 'reachability_checks_enabled'
-FRESH_FOR = timedelta(minutes=30)
-CHECK_EVERY = timedelta(minutes=5)
+FRESH_FOR = timedelta(minutes=45)
+# How often a healthy server is checked; anything else is rechecked within RECHECK_BAD.
+INTERVAL_SETTING = 'reachability_check_minutes'
+CHECK_MINUTES = (15, 30, 60)
+RECHECK_BAD = timedelta(minutes=15)
 RECHECK_SOON = timedelta(seconds=60)
 
 NOTICES = {
@@ -44,6 +47,15 @@ def checks_enabled():
     return row is not None and str(row.value).strip().lower() in ('1', 'true', 'on', 'yes')
 
 
+def check_minutes():
+    row = db.session.get(SystemSetting, INTERVAL_SETTING)
+    try:
+        value = int(str(row.value).strip())
+    except (AttributeError, TypeError, ValueError):
+        return CHECK_MINUTES[0]
+    return value if value in CHECK_MINUTES else CHECK_MINUTES[0]
+
+
 def region(ok, answered):
     if answered < 3:
         return 'unknown'
@@ -64,19 +76,23 @@ def classify(iran, abroad):
     }.get((iran, abroad))
 
 
-def advance(row, observed, confirm, now):
+def advance(row, observed, confirm, now, interval):
     """Apply one round to ``row``. True when the confirmed state changed.
 
     A new state needs two rounds plus the second source (``confirm``), or four
-    rounds when that source is unavailable.
+    rounds when that source is unavailable. ``interval`` is the pause after a
+    healthy result.
     """
+    def pause(state):
+        return interval if state == 'healthy' else min(interval, RECHECK_BAD)
+
     if observed is None:
-        row.next_check_at = now + CHECK_EVERY
+        row.next_check_at = now + min(interval, RECHECK_BAD)
         return False
     if observed == row.state:
         row.candidate, row.candidate_rounds, row.first_candidate_at = None, 0, None
         row.checked_at = now
-        row.next_check_at = now + CHECK_EVERY
+        row.next_check_at = now + pause(observed)
         return False
     if observed == row.candidate:
         row.candidate_rounds = (row.candidate_rounds or 0) + 1
@@ -89,9 +105,10 @@ def advance(row, observed, confirm, now):
     if second is None and row.candidate_rounds < 4:
         row.next_check_at = now + RECHECK_SOON
         return False
-    row.next_check_at = now + CHECK_EVERY
     if second not in (None, observed):
+        row.next_check_at = now + min(interval, RECHECK_BAD)
         return False
+    row.next_check_at = now + pause(observed)
     row.state, row.since, row.checked_at = observed, row.first_candidate_at, now
     row.candidate, row.candidate_rounds, row.first_candidate_at = None, 0, None
     return True
@@ -191,12 +208,15 @@ def admin_payload(server_ids, now=None):
     def iso(value):
         return value.isoformat() + 'Z' if value else None
 
+    # A healthy server is legitimately unchecked for a whole interval.
+    stale_after = max(FRESH_FOR, timedelta(minutes=2 * check_minutes()))
+
     return {
         row.server_id: {
             'state': row.state,
             'since': iso(row.since),
             'checked_at': iso(row.checked_at),
-            'stale': row.checked_at is None or now - row.checked_at > FRESH_FOR,
+            'stale': row.checked_at is None or now - row.checked_at > stale_after,
             'notice_mode': row.notice_mode or 'auto',
         }
         for row in rows

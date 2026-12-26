@@ -7,6 +7,25 @@
 - Changes to panels running 3x-ui 3.12.0 or newer no longer fail with HTTP 403 after a username and password login. The security token is now read again after signing in.
 - A renewal that the panel refuses with HTTP 403 is now marked as failed and the reserved credit is returned, instead of waiting for manual review. The message says that nothing was applied.
 
+## [2.28.6] - 2026-12-26
+
+### Added
+
+- The dashboard shows "Filtered in Iran", "Iran access" or "No response" next to a server, for admins only. Healthy servers show nothing.
+- The interval of the tests from Iran and abroad can be chosen on the Servers page: 15 minutes, 30 minutes or one hour.
+
+### Changed
+
+- Servers are tested every 15 minutes by default instead of every five. A bad result is still rechecked after a minute, and a server in a bad state is tested at least every 15 minutes, so recovery shows soon.
+
+## [2.28.5] - 2026-12-26
+
+### Fixed
+
+- A panel read that takes longer than its polling interval now earns a pause as long as itself, up to the warm interval (10 seconds), so slow reads no longer run back to back and take processor time from account operations. A change made from Eve still makes the panel due at once; an open dashboard alone does not.
+- While an account operation is running, the background service starts no new panel reads (for at most 30 seconds in a row), so renewals and other changes are not slowed down by refresh work. Reads already under way finish, and reads the operation itself asks for are not held.
+- A queued renewal now reports its result as soon as it is verified and recorded, and updates the server's cached data afterwards, which on large servers took 10 to 25 seconds of the wait. The dashboard keeps the renewed values on screen until the server data carries them; reloading the page in those seconds can show the previous ones. If the update fails, the server is read again.
+
 ## [2.28.4] - 2026-12-26
 
 ### Added

@@ -33,6 +33,7 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from unittest import mock
 
@@ -60,6 +61,7 @@ from panel.adapters import xui as xui_adapter  # noqa: E402
 from panel.jobs import refresh as refresh_jobs  # noqa: E402
 from panel.models import RenewalEvent  # noqa: E402
 from panel.routes import clients as clients_module  # noqa: E402
+from panel.services import client_mutation_queue as queue_service  # noqa: E402
 from panel.services import panel_capabilities  # noqa: E402
 from panel.services import renew_finalization  # noqa: E402
 from panel.services import subscription as subscription_service  # noqa: E402
@@ -1319,6 +1321,101 @@ class RenewConsistencyTests(unittest.TestCase):
         }])
         other = self.http.get(f'/sub/history/{self.server.id}/other-account').get_json()
         self.assertEqual(other['corrections'], [])
+
+    # -- a queued renewal is answered before the cached block is rewritten ----
+
+    def _queue_setup(self):
+        queue_service.Job.query.delete()
+        db.session.commit()
+        self._seed_cache(cap=10 * GB)
+        self.panel.cap = 10 * GB
+        self.real_write = refresh_jobs.serialized_server_snapshot_write
+        patcher = mock.patch.object(refresh_jobs, '_request_targeted_cache_repair')
+        self.repair = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _run_queued_renew(self, during_apply=None):
+        """Queue one renewal and run it; returns (job body, calls seen by the cache write)."""
+        self._queue_setup()
+        response = self.http.post(
+            '/api/client/%d/%d/%s/renew' % (self.server.id, INBOUND_ID, EMAIL),
+            json={'mode': 'custom', 'days': 0, 'volume': 5, 'free': True},
+            headers={'X-Eve-Client-Job': 'client-operation-%d' % time.time_ns()})
+        self.assertEqual(response.status_code, 202, response.get_json())
+        job_id = queue_service._claim_job(set(), set())[0]
+        calls, released = [], []
+        patcher = mock.patch.object(clients_module, '_release_renew_lock',
+                                    side_effect=lambda *_args: released.append(True))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        @contextmanager
+        def write(sid, **kwargs):
+            job = db.session.get(queue_service.Job, job_id)
+            calls.append({
+                'state': job.state, 'running': queue_service.mutation_running(),
+                'total': self._cached_row()['raw_client'].get('totalGB'),
+                'released': bool(released),
+                'kwargs': kwargs,
+                'result': json.loads(job.result_data or '{}').get('body'),
+            })
+            if during_apply:
+                during_apply()
+            with self.real_write(sid):
+                yield
+
+        with mock.patch.object(refresh_jobs, 'serialized_server_snapshot_write', write):
+            queue_service._run_job(app, job_id)
+        db.session.expire_all()
+        job = db.session.get(queue_service.Job, job_id)
+        self.assertEqual(job.state, 'done')
+        body = json.loads(job.result_data)['body']
+        self.assertTrue(body.get('success'), body)
+        return body, calls
+
+    def test_the_job_is_done_with_verified_numbers_before_the_cache_is_written(self):
+        body, calls = self._run_queued_renew()
+        self.assertEqual(len(calls), 1)
+        seen = calls[0]
+        self.assertEqual(seen['state'], 'done')
+        self.assertEqual(seen['total'], 10 * GB)
+        self.assertEqual(seen['result']['client_state']['total_bytes'], 15 * GB)
+        self.assertIs(seen['result']['cache_sync'], False)
+        self.assertIs(seen['result']['cache_pending'], True)
+        self.assertFalse(seen['result']['mutation']['snapshot_revision'])
+        self.assertTrue(seen['running'])
+        self.assertFalse(seen['released'], 'the account lock is held until the apply ends')
+        self.assertEqual(seen['kwargs'], {'wait_seconds': 30.0})
+        self.assertEqual(self._cached_row()['raw_client']['totalGB'], 15 * GB)
+        self.assertFalse(queue_service.mutation_running())
+        self.repair.assert_not_called()
+
+    def test_a_failing_apply_leaves_the_job_done_and_queues_a_repair(self):
+        def fail():
+            raise TimeoutError('timed out waiting for server snapshot write lock')
+
+        self._run_queued_renew(during_apply=fail)
+        self.repair.assert_called_once_with(self.server.id, EMAIL)
+
+    def test_a_newer_change_is_not_overwritten_by_the_deferred_values(self):
+        def disable():
+            with mock.patch.object(refresh_jobs, 'serialized_server_snapshot_write',
+                                   self.real_write):
+                refresh_jobs.patch_cached_client(
+                    self.server.id, EMAIL, total_gb_bytes=99 * GB, enable=False)
+
+        self._run_queued_renew(during_apply=disable)
+        raw = self._cached_row()['raw_client']
+        self.assertEqual((raw['totalGB'], raw['enable']), (99 * GB, False))
+        self.repair.assert_called_once_with(self.server.id, EMAIL)
+
+    def test_a_direct_renewal_still_writes_the_cache_before_answering(self):
+        self._seed_cache(cap=10 * GB)
+        self.panel.cap = 10 * GB
+        body = self._renew(volume=5)
+        self.assertIs(body['cache_sync'], True)
+        self.assertNotIn('cache_pending', body)
+        self.assertEqual(self._cached_row()['raw_client']['totalGB'], 15 * GB)
 
 
 if __name__ == '__main__':

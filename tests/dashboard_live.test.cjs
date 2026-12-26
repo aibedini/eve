@@ -15,7 +15,7 @@ test('snapshot inventory detects missing servers and truncated client lists', ()
     assert.equal(inventoryMatches(complete, undefined), true);
 });
 
-function fixture(sseEnabled = true) {
+function fixture(sseEnabled = true, role = 'superadmin') {
     const timers = new Map();
     const events = {};
     let sequence = 0;
@@ -35,7 +35,7 @@ function fixture(sseEnabled = true) {
         fetch: async () => ({ ok: true, json: async () => ({}) }),
         // The values base.html's boot script writes, read at module scope by the
         // extracted dashboard bundle.
-        EVE_DASHBOARD: { IS_SUPERADMIN: false, USER_ROLE: 'superadmin', ALLOW_FREE: true,
+        EVE_DASHBOARD: { IS_SUPERADMIN: false, USER_ROLE: role, ALLOW_FREE: true,
             BASE_COST_DAY: 0, BASE_COST_GB: 0, BASE_COST_DAY_UNLIMITED: 0,
             SSE_ENABLED: false, DASHBOARD_CACHE_SCOPE: 'scope',
             DASHBOARD_VIEW_IS_SNAPSHOT: false, PANEL_LANG: 'en' },
@@ -622,4 +622,97 @@ test('an add client job finishing after X still opens the new client modal', asy
     await done;
     assert.equal(a.created.length, 1);
     assert.equal(a.hidden(), true);
+});
+
+test('server reachability notes show bad fresh states only and expire', async () => {
+    const f = fixture();
+    const run = code => vm.runInContext(code, f.sandbox);
+    const node = { attributes: { 'data-reach-server': '1' }, title: '', textContent: '', className: 'hidden',
+        getAttribute(name) { return this.attributes[name]; } };
+    f.sandbox.document.querySelectorAll = selector => selector === '[data-reach-server]' ? [node] : [];
+    run('Date.now = () => globalThis.clock');
+    f.sandbox.clock = 1000000;
+    const servers = { 1: { state: 'iran_blocked', since: '2026-01-01T00:00:00Z', stale: false },
+        2: { state: 'iran_access', stale: false }, 3: { state: 'down', stale: true },
+        4: { state: 'healthy', stale: false } };
+    const urls = [];
+    f.sandbox.fetch = async url => { urls.push(url);
+        return { ok: true, json: async () => ({ success: true, servers }) }; };
+    await run('loadReachability()');
+    assert.deepEqual(urls, ['/api/servers/reachability-settings']);
+    assert.equal(node.textContent, 'Filtered in Iran');
+    assert.equal(node.className, 'status-pill inactive');
+    assert.match(node.title, /^Since /);
+    assert.match(run('_serverReachHtml(2)'), /class="status-pill warning"[^>]*>Iran access</);
+    for (const sid of [3, 4, 5]) assert.match(run(`_serverReachHtml(${sid})`), /class="hidden"[^>]*><\/span>/);
+
+    f.sandbox.fetch = async () => { throw new Error('offline'); };
+    f.sandbox.clock += 44 * 60 * 1000;
+    await run('loadReachability()');
+    assert.equal(node.textContent, 'Filtered in Iran');
+    f.sandbox.clock += 2 * 60 * 1000;
+    await run('loadReachability()');
+    assert.equal(node.textContent, '');
+    assert.equal(node.className, 'hidden');
+});
+
+test('a returning tab refetches reachability only after five minutes, never for resellers', async () => {
+    const f = fixture();
+    const run = code => vm.runInContext(code, f.sandbox);
+    const urls = [];
+    f.sandbox.fetch = async url => { urls.push(url); return { ok: false, json: async () => ({}) }; };
+    run('dashboardLive.resumeVisible = () => {}; Date.now = () => globalThis.clock');
+    const visits = () => urls.filter(url => url.includes('reachability')).length;
+    f.sandbox.clock = 1000000;
+    f.events.visibilitychange();
+    f.sandbox.clock += 4 * 60 * 1000;
+    f.events.visibilitychange();
+    assert.equal(visits(), 1);
+    f.sandbox.clock += 60 * 1000;
+    f.events.visibilitychange();
+    assert.equal(visits(), 2);
+
+    const reseller = fixture(true, 'reseller');
+    reseller.sandbox.fetch = async url => { urls.push(url); return { ok: false }; };
+    await vm.runInContext('loadReachability()', reseller.sandbox);
+    assert.equal(visits(), 2);
+});
+
+const account = (totalGB, expiryTimestamp, up = 0) => ({ email: 'bob', totalGB, expiryTimestamp, up, down: 0 });
+const pendingRenewal = (used = 0) => ({ cache_pending: true,
+    mutation: { server_id: 4, email: 'bob', snapshot_revision: 0 },
+    client_state: { email: 'bob', enable: true, total_bytes: 200, expiry_time: 9000, used_up: used, used_down: 0 } });
+const shown = f => f.dashboard.data()[0].clients[0];
+
+test('a renewal answered before the cache write is not undone by an older row', () => {
+    const f = fixture();
+    f.dashboard.applySnapshotFull(payload(1, [inbound(4, 1, 'a', [account(100, 5000, 40)])]));
+    f.dashboard.applyClientMutation(pendingRenewal(40), { serverId: 4, inboundId: 1, email: 'bob' });
+    assert.equal(shown(f).totalGB, 200);
+    // A delta that still carries the old terms, then a full reload that does too.
+    f.dashboard.applySnapshotDelta(payload(2, [inbound(4, 1, 'a', [account(100, 5000, 41)])], 'delta'));
+    assert.equal(shown(f).totalGB, 200);
+    // A delta without this inbound says nothing about it.
+    f.dashboard.applySnapshotDelta(payload(3, [inbound(5, 1)], 'delta'));
+    f.dashboard.applySnapshotFull(payload(4, [inbound(4, 1, 'a', [account(100, 5000, 41)])]));
+    assert.equal(shown(f).totalGB, 200);
+    assert.equal(shown(f).expiryTimestamp, 9000);
+    // Once a snapshot carries the new terms, later changes are believed again.
+    f.dashboard.applySnapshotFull(payload(5, [inbound(4, 1, 'a', [account(200, 9000, 42)])]));
+    f.dashboard.applySnapshotFull(payload(6, [inbound(4, 1, 'a', [account(300, 9900)])]));
+    assert.equal(shown(f).totalGB, 300);
+});
+
+test('a pending traffic reset is held, and another change to the account replaces it', () => {
+    const f = fixture();
+    const reset = pendingRenewal(0);
+    Object.assign(reset.client_state, { total_bytes: 100, expiry_time: 5000 });
+    f.dashboard.applySnapshotFull(payload(1, [inbound(4, 1, 'a', [account(100, 5000, 40)])]));
+    f.dashboard.applyClientMutation(reset, { serverId: 4, inboundId: 1, email: 'bob' });
+    f.dashboard.applySnapshotFull(payload(2, [inbound(4, 1, 'a', [account(100, 5000, 40)])]));
+    assert.equal(shown(f).up, 0);
+    f.dashboard.applyClientMutation({ mutation: { server_id: 4, email: 'bob' },
+        client_state: { ...reset.client_state, enable: false } }, { serverId: 4, inboundId: 1 });
+    f.dashboard.applySnapshotFull(payload(3, [inbound(4, 1, 'a', [account(100, 5000, 7)])]));
+    assert.equal(shown(f).up, 7);
 });

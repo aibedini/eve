@@ -721,6 +721,7 @@
         // The servers list and the snapshot load in parallel (no request waterfall);
         // the snapshot read waits for the list only before it renders.
         serversReadyPromise = loadServers();
+        loadReachability();   // not awaited: it must not delay the dashboard
         // Paint the last known snapshot at once, then revalidate from its revision.
         paintFromBootCache().then(() => {
             // Read the shared cache; panel fetching belongs to the backend scheduler.
@@ -855,10 +856,64 @@
         modal.classList.remove('hidden');
     }
 
+    // Reachability from Iran and abroad. Its own request, never part of /api/refresh.
+    // Only bad, fresh states are shown, and an old reply is not trusted.
+    const REACH_REFRESH_MS = 5 * 60 * 1000;
+    const REACH_KEEP_MS = 45 * 60 * 1000;
+    let reachServers = {};
+    let reachReceivedAt = 0;
+    let reachRequestedAt = 0;
+
+    async function loadReachability() {
+        if (USER_ROLE === 'reseller') return;
+        reachRequestedAt = Date.now();
+        try {
+            const response = await fetch('/api/servers/reachability-settings', { cache: 'no-store' });
+            const result = await response.json();
+            if (response.ok && result.success) {
+                reachServers = result.servers || {};
+                reachReceivedAt = Date.now();
+            }
+        } catch (error) {
+            // Silent: the last reply stays until it is too old.
+        }
+        _refreshReachIndicators();
+    }
+
+    function _serverReachInfo(sid) {
+        const row = reachServers[String(sid)];
+        if (!row || row.stale || Date.now() - reachReceivedAt > REACH_KEEP_MS) return null;
+        let text, tone = 'inactive';
+        if (row.state === 'iran_access') { text = _t('Iran access'); tone = 'warning'; }
+        else if (row.state === 'iran_blocked') text = _t('Filtered in Iran');
+        else if (row.state === 'down') text = _t('No response');
+        else return null;
+        const locale = EVE_DASHBOARD.PANEL_LANG === 'fa' ? 'fa-IR' : 'en-US';
+        const title = row.since ? _t('Since {time}', { time: new Date(row.since).toLocaleString(locale) }) : '';
+        return { text, cls: `status-pill ${tone}`, title };
+    }
+
+    // The node is always there, so new data repaints it without rebuilding a card.
+    function _serverReachHtml(sid) {
+        const info = _serverReachInfo(sid);
+        return `<span class="${info ? info.cls : 'hidden'}" data-reach-server="${escapeHtml(String(sid))}" title="${info ? escapeHtml(info.title) : ''}">${info ? escapeHtml(info.text) : ''}</span>`;
+    }
+
+    function _refreshReachIndicators() {
+        document.querySelectorAll('[data-reach-server]').forEach(node => {
+            const info = _serverReachInfo(node.getAttribute('data-reach-server'));
+            node.className = info ? info.cls : 'hidden';
+            node.textContent = info ? info.text : '';
+            node.title = info ? info.title : '';
+        });
+    }
+
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) dashboardLive.resumeVisible();
         else dashboardLive.schedulePoll();
+        if (!document.hidden && Date.now() - reachRequestedAt >= REACH_REFRESH_MS) loadReachability();
     });
+    setInterval(() => { if (!document.hidden) loadReachability(); }, REACH_REFRESH_MS);
     window.addEventListener('online', () => dashboardLive.resumeVisible());
     window.addEventListener('pagehide', () => dashboardLive.pause());
     window.addEventListener('pageshow', event => {
@@ -1024,6 +1079,7 @@
 
         allInboundsData = merge(allInboundsData);
         inboundsData = allInboundsData;
+        holdPendingClientStates(newBlock);
         // One store: refresh the search index and the counters for this block too.
         clientStoreChanged({ render: false });
     }
@@ -1372,13 +1428,15 @@
         }
         if (!serverId || !email) return false;
 
+        const key = `${parseInt(serverId)}|${String(email).toLowerCase()}`;
+        pendingClientStates.delete(key);
         if (mutation && mutation.deleted) {
             removeLocalClient(serverId, inboundId, email);
             return true;
         }
         if (!state) return false;
 
-        return patchLocalClient(serverId, inboundId, email, {
+        const patch = {
             enable: state.enable,
             totalGB: state.total_bytes,
             expiryTimestamp: state.expiry_time,
@@ -1387,7 +1445,51 @@
             service_state_label: state.service_state_label,
             service_state_emoji: state.service_state_emoji,
             service_state_tag: state.service_state_tag,
-        }, { render: true });
+        };
+        if (data.cache_pending) {
+            const local = findClientCopy(allInboundsData, serverId, email);
+            pendingClientStates.set(key, { serverId, inboundId, email, patch,
+                usedBefore: local ? clientUsedBytes(local) : 0, until: Date.now() + PENDING_CLIENT_STATE_MS });
+        }
+        return patchLocalClient(serverId, inboundId, email, patch, { render: true });
+    }
+
+    // A queued renewal answers before the server cache is rewritten, so a snapshot
+    // read in between still carries the old row. Hold the verified values until one
+    // carries the new terms.
+    const PENDING_CLIENT_STATE_MS = 60000;
+    const pendingClientStates = new Map();
+
+    function clientUsedBytes(client) {
+        return (Number(client.up) || 0) + (Number(client.down) || 0);
+    }
+
+    function findClientCopy(inbounds, serverId, email) {
+        const wanted = String(email).toLowerCase();
+        for (const inbound of (inbounds || [])) {
+            if (parseInt(inbound?.server_id) !== parseInt(serverId)) continue;
+            const found = (inbound.clients || []).find(c => String(c?.email || '').toLowerCase() === wanted);
+            if (found) return found;
+        }
+        return null;
+    }
+
+    // `incoming` is what the server just sent: rows it did not resend prove nothing.
+    function holdPendingClientStates(incoming) {
+        pendingClientStates.forEach((pending, key) => {
+            if (Date.now() > pending.until) { pendingClientStates.delete(key); return; }
+            const row = findClientCopy(incoming, pending.serverId, pending.email);
+            if (!row) return;
+            const { patch, usedBefore } = pending;
+            const used = (Number(patch.up) || 0) + (Number(patch.down) || 0);
+            const differs = (value, expected) => expected != null && Number(value) !== Number(expected);
+            const stale = differs(row.totalGB, patch.totalGB)
+                || differs(row.expiryTimestamp, patch.expiryTimestamp)
+                // A traffic reset that changed neither term: the old counters are back.
+                || (usedBefore > used && clientUsedBytes(row) >= usedBefore);
+            if (!stale) { pendingClientStates.delete(key); return; }
+            patchLocalClient(pending.serverId, pending.inboundId, pending.email, patch, { render: false });
+        });
     }
 
     function getLocalClientRef(serverId, inboundId, email) {
@@ -1682,6 +1784,7 @@
         // Clear pending servers since we have full data
         pendingServers = [];
         updateStats(data.stats, serverStatuses.length);
+        holdPendingClientStates(data.inbounds);
         // The store changed: the funnel invalidates the search index, recomputes the
         // per-inbound counters and re-renders (Phase 8).
         clientStoreChanged();
@@ -1711,6 +1814,7 @@
         inboundsData = allInboundsData;
         serverStatuses = data.servers || [];
         updateStats(data.stats, serverStatuses.length);
+        holdPendingClientStates(changed);
         // Same funnel as a full snapshot: one store drives cards/search/filters/counters.
         clientStoreChanged();
     }
@@ -2438,6 +2542,7 @@
                     <span class="v3-badge">v3</span>
                     <h3>${escapeHtml(serverName)}</h3>
                     ${_serverSyncHtml(sid)}
+                    ${_serverReachHtml(sid)}
                     <div class="v3-ib-tags">${ibTagsHtml}</div>
                 </div>
                 <div class="inbound-status">
@@ -2519,7 +2624,7 @@
                         <h3>${inbound.remark}</h3>
                         <span class="port-badge">:${inbound.port}</span>
                         <span class="server-badge">${inbound.server_name}</span>
-                        ${_syncFirst ? _serverSyncHtml(_sid) : ''}
+                        ${_syncFirst ? _serverSyncHtml(_sid) + _serverReachHtml(_sid) : ''}
                     </div>
                     <div class="inbound-status">
                         ${inbound.enable
@@ -2678,6 +2783,7 @@
                                     ${panelType ? `<span class="port-badge">${panelType}</span>` : ''}
                                     <span class="server-badge">#${sid}</span>
                                     ${_serverSyncHtml(sid)}
+                                    ${_serverReachHtml(sid)}
                                 </div>
                                 <div class="inbound-status">${pill}</div>
                             </div>
@@ -2730,7 +2836,7 @@
             const reg = key && _cardRowData.get(key);
             // Freshness changes independently; it must not invalidate a server's rows.
             const shell = next.cloneNode(true);
-            shell.querySelectorAll('[data-sync-server]').forEach(node => node.remove());
+            shell.querySelectorAll('[data-sync-server], [data-reach-server]').forEach(node => node.remove());
             const signature = shell.innerHTML + JSON.stringify(reg ? reg.items : []);
             if (current && dashboardCardSignatures.get(key) !== signature) {
                 const section = current.querySelector('.clients-section');
@@ -6486,7 +6592,7 @@ Connection links
                 : '';
             const idBadge = `<span style="background:rgba(148,163,184,0.1);color: var(--secondary);border-radius:4px;padding:1px 6px;font-size:0.7rem;font-family:monospace;">#${server.id}</span>`;
 
-            const meta = [idBadge, ptBadge, xrayBadge, xuiBadge, stateDot, fetchingBadge, errBadge, hiddenBadge].filter(Boolean).join(' ');
+            const meta = [idBadge, _serverReachHtml(server.id), ptBadge, xrayBadge, xuiBadge, stateDot, fetchingBadge, errBadge, hiddenBadge].filter(Boolean).join(' ');
 
             // Eye icon: open = show, closed = hidden
             const eyeIcon = isHidden
@@ -7031,7 +7137,7 @@ Connection links
                 enableOf: (c) => !!c.enable,
             });
             parts.push(_searchInboundCardShell(inbound, inboundKey,
-                _syncFirst ? _serverSyncHtml(sid) : ''));
+                _syncFirst ? _serverSyncHtml(sid) + _serverReachHtml(sid) : ''));
         });
 
         reconcileDashboardCards(parts.join(''));

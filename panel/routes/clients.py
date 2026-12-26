@@ -3266,6 +3266,8 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                 # Write through before cancelling stale warnings. A depletion worker
                 # may already have classified this account and must see the renewed
                 # state during its final pre-dispatch validation.
+                # A queued job writes it after its result is stored; until then the
+                # lifecycle generation and snapshot-age checks reject the old row.
                 #
                 # The panel was read back above, so the canonical state travels with
                 # the write-through: the browser can patch the card and its search
@@ -3308,6 +3310,7 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                         inbound_id=inbound_id,
                     )
                 cache_sync = False
+                cache_pending = False
                 # Business fact (RFP sections 6-9): the panel write was read back and
                 # matched, so this renewal is authoritative. It is recorded here -
                 # after verification, before the operation commit - so a failed panel
@@ -3361,8 +3364,10 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                         _write_expiry = int(target_client.get('expiryTime') or 0)
                         _write_enable = True
                     t_patch0 = time.perf_counter()
-                    mutation = patch_cached_client(
-                        server_id, email,
+                    # A queued job answers first and rewrites the cached block after
+                    # the result is stored; a direct call keeps writing it here.
+                    after_stored = g.get('after_job_stored') if queued_job else None
+                    patch_kwargs = dict(
                         client_uuid=str(target_client.get('id')) if target_client and target_client.get('id') else None,
                         total_gb_bytes=_write_total,
                         expiry_ts=_write_expiry,
@@ -3373,8 +3378,18 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                         operation='renew',
                         verified_state=verified_state,
                         inbound_id=inbound_id)
+                    if after_stored is None:
+                        mutation = patch_cached_client(server_id, email, **patch_kwargs)
+                        cache_sync = bool(mutation)
+                    else:
+                        from panel.jobs.refresh import announce_client_patch  # deferred
+                        apply = announce_client_patch(
+                            server_id, email, before_wait=0.2, **patch_kwargs)
+                        mutation = apply.announced
+                        after_stored.append(_deferred_cache_apply(
+                            apply, server_id, email, renewal_trace_id))
+                        cache_pending = True
                     timing["cache_patch_ms"] = int((time.perf_counter() - t_patch0) * 1000)
-                    cache_sync = bool(mutation)
                 except Exception:
                     app.logger.warning(
                         "Renew cache sync failed (trace=%s, server_id=%s, email=%s)",
@@ -3485,6 +3500,8 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
                     completed_payload["code"] = "activation_pending"
                     completed_payload["note"] = (
                         "config_applied; activation is still synchronizing")
+                if cache_pending:
+                    completed_payload["cache_pending"] = True
                 if mutation is not None:
                     # The canonical post-mutation state (null when the panel was not
                     # read back) plus the revision it landed at, for the browser.
@@ -3593,6 +3610,24 @@ def renew_client(server_id, inbound_id, email, *, order_quote=None):
         app.logger.error("Renew error: %s", e)
         _release_renew_lock(_renew_lock_key, _renew_lock_token)  # failed → allow an immediate retry
         return _finish({"success": False, "error": str(e)}, 400)
+
+
+def _deferred_cache_apply(apply, server_id, email, trace_id):
+    """The queued renewal's cache write, run after its job result is stored."""
+    def run():
+        from app import app  # deferred: app-level helper, avoids circular import
+        from panel.jobs.refresh import _request_targeted_cache_repair  # deferred
+        started = time.perf_counter()
+        try:
+            apply(wait_seconds=30.0, deferred=True)
+        except Exception:
+            _request_targeted_cache_repair(server_id, email)
+            raise
+        finally:
+            app.logger.info(
+                'Renew cache apply: trace=%s, server=%s, ms=%d, ok=%s',
+                trace_id, server_id, int((time.perf_counter() - started) * 1000), apply.ok)
+    return run
 
 
 @bp.route('/api/client/<int:server_id>/rotate', methods=['POST'])
