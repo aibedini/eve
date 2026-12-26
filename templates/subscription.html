@@ -559,7 +559,7 @@
             {% endif %}
             <div class="flex gap-2 bg-bg mx-5 mb-5 p-1.5 rounded-xl border border-border">
                 <div class="flex-1 px-3 flex items-center overflow-hidden">
-                    <div class="break-all text-xs text-muted font-mono">{{ bc.config_url }}</div>
+                    <div class="sub-config-link text-xs text-muted font-mono" dir="ltr">{{ bc.config_url }}</div>
                 </div>
                 <button data-onclick="copyToClipboard('{{ bc.config_url }}')"
                         class="bg-primary hover:bg-accent text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors flex items-center gap-2 whitespace-nowrap flex-shrink-0">
@@ -852,46 +852,53 @@
                 <svg id="arrow" class="w-5 h-5 text-muted transition-transform duration-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
             </button>
             <div id="configContent" class="hidden p-5 pt-0 border-t border-white/5 bg-bg/30">
-                {% if is_fa %}
-                <div class="mt-4 p-4 rounded-xl bg-primary/5 border border-primary/20 text-sm leading-relaxed text-white/90" style="direction: rtl; text-align: right;">
-                    این لینک به صورت دستی تنظیمات اکانت را وارد برنامه می‌کند. <br>
-                    کافیست لینک زیر را کپی کنید. <br>
-                    برنامه VPN را باز کنید. <br>
-                    روی + بزنید. <br>
-                    و import from clipboard کنید. <br>
-                    پروفایلی که میاد رو انتخاب کنید و روی دکمه اتصال بزنید.
+                {% set manual = manual_setup|default({}) %}
+                {% if manual.guide or manual.buttons %}
+                <div class="mt-4 p-4 rounded-xl bg-primary/5 border border-primary/20 text-sm leading-relaxed text-white/90" dir="{{ 'rtl' if is_fa else 'ltr' }}">
+                    {% if manual.guide %}<div class="sub-rich">{{ manual.guide|safe }}</div>{% endif %}
+                    {% if manual.buttons %}
+                    <div class="announcement-actions">
+                        {% for button in manual.buttons %}
+                        <a href="{{ button.url }}" target="_blank" rel="noopener noreferrer" class="announcement-action-button" data-palette="{{ button.palette or 'primary' }}">{% if button.icon %}<i class="ph ph-{{ button.icon }}" aria-hidden="true"></i>{% endif %}<span>{{ button.title }}</span></a>
+                        {% endfor %}
+                    </div>
+                    {% endif %}
                 </div>
                 {% endif %}
 
+                {% if manual.warning %}
                 <div class="mt-4 p-4 rounded-xl text-sm leading-relaxed"
                      style="background: rgba(244,63,94,0.10); border: 1px solid rgba(244,63,94,0.32); color: #fda4af; direction: {{ 'rtl' if is_fa else 'ltr' }}; text-align: {{ 'right' if is_fa else 'left' }};">
                     <div style="display:flex; align-items:center; gap:7px; font-weight:700; color:#fb7185; margin-bottom:6px;">
                         <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
                         {{ 'هشدار مهم' if is_fa else 'Important Warning' }}
                     </div>
-                    {% if is_fa %}
-                        لینک‌های تنظیمات دستی پایین را <b>هرگز</b> در پیام‌رسان‌های داخلی (روبیکا، بله، سروش، ایتا و …) ارسال نکنید. ارسال لینک اشتراک مشکلی ندارد، اما تنظیمات دستی نباید در این پیام‌رسان‌ها فرستاده شود.
-                    {% else %}
-                        <b>Never</b> share the manual config links below in domestic messengers (Rubika, Bale, Soroush, Eitaa, …). Sharing the subscription link is fine, but manual configs must not be sent there.
-                    {% endif %}
+                    <div class="sub-rich">{{ manual.warning|safe }}</div>
                 </div>
+                {% endif %}
 
                 <div class="space-y-3 mt-4">
-                    {% for config in client.configs %}
-                    <div class="flex gap-2 bg-bg p-1.5 rounded-xl border border-border">
-                        <div class="flex-1 px-3 flex items-center overflow-hidden">
-                            <div class="break-all text-xs text-muted font-mono">{{ config }}</div>
+                    {% for item in manual_configs|default([]) %}
+                    {% set config = item.link %}
+                    {% set config_name = item.name or (('کانفیگ ' if is_fa else 'Config ') ~ loop.index) %}
+                    <div class="bg-bg p-1.5 rounded-xl border border-border">
+                        <div class="sub-config-name text-sm font-semibold text-white"><bdi>{{ config_name }}</bdi></div>
+                        <div class="flex gap-2">
+                            <div class="flex-1 px-3 flex items-center overflow-hidden">
+                                <div class="sub-config-link text-xs text-muted font-mono" dir="ltr">{{ config }}</div>
+                            </div>
+                            <button data-onclick="copyToClipboard('{{ config }}')" aria-label="{{ ('کپی ' if is_fa else 'Copy ') ~ config_name }}" class="bg-primary hover:bg-accent text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors flex items-center gap-2 whitespace-nowrap">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                                {{ 'کپی' if is_fa else 'COPY' }}
+                            </button>
+                            <button type="button" data-onclick="showQrCode(document.getElementById('manualConfig{{ loop.index }}').value)"
+                                    aria-label="QR {{ config_name }}"
+                                    class="qr-open-btn px-3 py-2 rounded-lg text-xs font-semibold transition-colors flex items-center gap-2 whitespace-nowrap">
+                                <i class="ph ph-qr-code" aria-hidden="true"></i>
+                                QR
+                            </button>
+                            <input type="hidden" id="manualConfig{{ loop.index }}" value="{{ config }}">
                         </div>
-                        <button data-onclick="copyToClipboard('{{ config }}')" class="bg-primary hover:bg-accent text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors flex items-center gap-2 whitespace-nowrap">
-                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-                            {{ 'کپی' if is_fa else 'COPY' }}
-                        </button>
-                        <button type="button" data-onclick="showQrCode(document.getElementById('manualConfig{{ loop.index }}').value)"
-                                class="qr-open-btn px-3 py-2 rounded-lg text-xs font-semibold transition-colors flex items-center gap-2 whitespace-nowrap">
-                            <i class="ph ph-qr-code" aria-hidden="true"></i>
-                            QR
-                        </button>
-                        <input type="hidden" id="manualConfig{{ loop.index }}" value="{{ config }}">
                     </div>
                     {% endfor %}
                 </div>

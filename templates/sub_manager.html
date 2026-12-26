@@ -37,6 +37,10 @@
             <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             {{ _('Backup Config') }}
         </button>
+        <button class="settings-tab" data-onclick="switchTab('manual_setup')">
+            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            {{ _('Manual setup') }}
+        </button>
         <button class="settings-tab" data-onclick="switchTab('page_layout')">
             <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
             {{ _('Page Template') }}
@@ -341,6 +345,45 @@
             </div>
         </div>
 
+        <div id="tab-manual_setup" class="tab-pane">
+            <div class="panel-card">
+                <div class="panel-card-header">
+                    <div class="header-content">
+                        <h2>{{ _('Manual setup') }}</h2>
+                        <p class="text-secondary">{{ _('Edit the guide, warning and links of the manual configuration box on the subscription page.') }}</p>
+                    </div>
+                    <div class="sub-layout-actions">
+                        <button type="button" class="btn btn-secondary" id="sub-manual-reset">{{ _('Reset to default') }}</button>
+                        <button type="button" class="btn btn-primary" id="sub-manual-save">{{ _('Save') }}</button>
+                    </div>
+                </div>
+
+                {% for lang, title in [('fa', _('Persian')), ('en', _('English'))] %}
+                <div class="sub-manual-group">
+                    <h3 class="sub-layout-heading">{{ title }}</h3>
+                    <div class="sub-manager-pair-fields">
+                        {% for kind, label in [('guide', _('Guide text')), ('warning', _('Warning text'))] %}
+                        <div>
+                            <span class="sub-manual-label">{{ label }}</span>
+                            <div class="sub-manual-editor" dir="ltr"><div data-field="{{ kind }}_{{ lang }}"></div></div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endfor %}
+                <p class="field-note">{{ _('An empty text hides its box on the subscription page.') }}</p>
+
+                <div class="sub-manager-action-heading">
+                    <div>
+                        <h3 class="sub-layout-heading">{{ _('Links and tutorials') }}</h3>
+                        <p class="field-note">{{ _('They appear as buttons under the guide text, in both languages.') }}</p>
+                    </div>
+                    <button type="button" class="btn btn-secondary" data-onclick="addActionButton('manual-setup-buttons')">{{ _('+ Add Button') }}</button>
+                </div>
+                <div id="manual-setup-buttons" class="app-action-editor"></div>
+            </div>
+        </div>
+
         <div id="tab-page_layout" class="tab-pane">
             <div class="panel-card">
                 <div class="panel-card-header">
@@ -416,6 +459,8 @@
     </div>
 </div>
 <script type="application/json" id="sub-layout-data">{{ {'layout': sub_layout, 'required': sub_layout_required, 'preview_url': url_for('pages.sub_template_preview'), 'lang': 'fa' if panel_lang == 'fa' else 'en'}|tojson }}</script>
+
+<script type="application/json" id="sub-manual-data">{{ {'content': manual_setup, 'defaults': manual_setup_defaults}|tojson }}</script>
 
 <!-- Backup Config Modal -->
 <div class="modal-overlay sub-manager-modal hidden" id="backup-config-modal">
@@ -1401,13 +1446,13 @@
     }
     /* Light colored icons */
     .ql-toolbar.ql-snow .ql-stroke {
-        stroke: #cbd5e1 !important;
+        stroke: var(--text-secondary) !important;
     }
     .ql-toolbar.ql-snow .ql-fill {
-        fill: #cbd5e1 !important;
+        fill: var(--text-secondary) !important;
     }
     .ql-toolbar.ql-snow .ql-picker-label {
-        color: #cbd5e1 !important;
+        color: var(--text-secondary) !important;
     }
     .ql-toolbar.ql-snow .ql-picker-options {
         background: var(--bg-card);
@@ -1425,7 +1470,7 @@
     .ql-rtl, .ql-ltr {
         width: 28px !important;
         font-size: 12px !important;
-        color: #cbd5e1 !important;
+        color: var(--text-secondary) !important;
         font-weight: 600;
     }
     .ql-rtl:hover, .ql-ltr:hover {
@@ -1567,7 +1612,7 @@
                     <h4 style="color:#fbbf24;margin:0 0 3px;">{{ _('Action Buttons') }}</h4>
                     <small style="color:var(--text-secondary);">{{ _('Add titled links and arrange them exactly as they should appear below the announcement.') }}</small>
                 </div>
-                <button type="button" class="btn btn-secondary" data-onclick="addAnnouncementActionButton()">{{ _('+ Add Button') }}</button>
+                <button type="button" class="btn btn-secondary" data-onclick="addActionButton('announcement-action-buttons')">{{ _('+ Add Button') }}</button>
             </div>
             <div id="announcement-action-buttons" class="app-action-editor"></div>
             <div class="form-group" style="max-width:260px;">
@@ -1774,6 +1819,7 @@
 
 <script nonce="{{ csp_nonce }}">window.EVE_I18N = {{ i18n_catalog('sub_manager')|tojson }};</script>
 <script src="{{ url_for('static', filename='sub-layout-editor.js') }}" defer></script>
+<script src="{{ url_for('static', filename='sub-manual-setup.js') }}" defer></script>
 <script src="{{ url_for('static', filename='server-access-selector.js') }}"></script>
 <script nonce="{{ csp_nonce }}">
     let apps = [];
@@ -2035,25 +2081,6 @@
         if (!items.length) addAppActionButton();
     }
 
-    function collectAppActionButtons() {
-        const buttons = [];
-        document.querySelectorAll('#edit-action-buttons .app-action-row').forEach((row, index) => {
-            const title = row.querySelector('.app-action-title').value.trim();
-            const url = row.querySelector('.app-action-url').value.trim();
-            const icon = row.querySelector('.app-action-icon').value.trim();
-            if (!title && !url && !icon) return;
-            if (!title || !url) throw new Error(_t('Button {v1} needs both a title and a URL', {v1: index + 1}));
-            const button = {
-                title,
-                url,
-                palette: row.querySelector('.app-action-palette').value
-            };
-            if (icon) button.icon = icon;
-            buttons.push(button);
-        });
-        return buttons;
-    }
-
     function openAddModal() {
         document.getElementById('edit-app-id').value = '';
         document.getElementById('modal-title').textContent = _t('Add New App');
@@ -2097,7 +2124,7 @@
         const id = document.getElementById('edit-app-id').value;
         let actionButtons;
         try {
-            actionButtons = collectAppActionButtons();
+            actionButtons = collectActionButtons('edit-action-buttons');
         } catch (error) {
             showToast(error.message, 'error');
             return;
@@ -2274,6 +2301,10 @@
 
         if (tabName === 'page_layout' && window.EveSubLayout) {
             window.EveSubLayout.show();
+        }
+
+        if (tabName === 'manual_setup' && window.EveManualSetup) {
+            window.EveManualSetup.show();
         }
     }
 
@@ -2826,10 +2857,11 @@
         if (wrap) wrap.style.display = (cb && cb.checked) ? 'block' : 'none';
     }
 
-    function addAnnouncementActionButton(button = {}) {
-        const container = document.getElementById('announcement-action-buttons');
+    // Compact link rows, shared by announcements and the manual-setup tab.
+    function addActionButton(containerId, button = {}) {
+        const container = document.getElementById(containerId);
         const row = document.createElement('div');
-        const inputId = `announcement-action-url-${++_appActionSequence}`;
+        const inputId = `${containerId}-url-${++_appActionSequence}`;
         row.className = 'app-action-row';
         row.innerHTML = `
             <input type="text" class="form-input app-action-title" maxlength="100" placeholder="${_t('Button title')}">
@@ -2869,14 +2901,14 @@
         container.appendChild(row);
     }
 
-    function setAnnouncementActionButtons(buttons) {
-        document.getElementById('announcement-action-buttons').innerHTML = '';
-        (Array.isArray(buttons) ? buttons : []).forEach(button => addAnnouncementActionButton(button));
+    function setActionButtons(containerId, buttons) {
+        document.getElementById(containerId).innerHTML = '';
+        (Array.isArray(buttons) ? buttons : []).forEach(button => addActionButton(containerId, button));
     }
 
-    function collectAnnouncementActionButtons() {
+    function collectActionButtons(containerId) {
         const buttons = [];
-        document.querySelectorAll('#announcement-action-buttons .app-action-row').forEach((row, index) => {
+        document.querySelectorAll(`#${containerId} .app-action-row`).forEach((row, index) => {
             const title = row.querySelector('.app-action-title').value.trim();
             const url = row.querySelector('.app-action-url').value.trim();
             const icon = row.querySelector('.app-action-icon').value.trim();
@@ -2919,7 +2951,7 @@
         if (popEl) popEl.checked = false;
         const btEl = document.getElementById('announcement-button-text');
         if (btEl) btEl.value = '';
-        setAnnouncementActionButtons([]);
+        setActionButtons('announcement-action-buttons', []);
         document.getElementById('announcement-button-columns').value = '1';
         ann_togglePopupOptions(popEl);
 
@@ -2960,7 +2992,7 @@
         if (popEl) popEl.checked = !!a.is_popup;
         const btEl = document.getElementById('announcement-button-text');
         if (btEl) btEl.value = a.button_text || '';
-        setAnnouncementActionButtons(a.action_buttons || []);
+        setActionButtons('announcement-action-buttons', a.action_buttons || []);
         document.getElementById('announcement-button-columns').value = String(a.button_columns === 2 ? 2 : 1);
         ann_togglePopupOptions(popEl);
 
@@ -3146,7 +3178,7 @@
         const targets = (document.getElementById('announcement-targets').value || '').trim() || '*';
         let actionButtons = [];
         try {
-            if (isSubscription) actionButtons = collectAnnouncementActionButtons();
+            if (isSubscription) actionButtons = collectActionButtons('announcement-action-buttons');
         } catch (error) {
             showToast(error.message, 'error');
             return;

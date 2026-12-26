@@ -441,6 +441,17 @@ FA = {
     'Section order reset': 'ترتیب بخش‌ها بازنشانی شد',
     'Page template saved': 'قالب صفحه ذخیره شد',
     'Could not save the page template': 'ذخیرهٔ قالب صفحه انجام نشد',
+    'Manual setup': 'تنظیم دستی',
+    'Edit the guide, warning and links of the manual configuration box on the subscription page.': 'متن راهنما، هشدار و لینک‌های بخش «تنظیم دستی» در صفحهٔ اشتراک را ویرایش کنید.',
+    'Reset to default': 'بازگشت به پیش‌فرض',
+    'Guide text': 'متن راهنما',
+    'Warning text': 'متن هشدار',
+    'An empty text hides its box on the subscription page.': 'اگر متنی خالی باشد، کادر آن در صفحهٔ اشتراک نشان داده نمی‌شود.',
+    'Links and tutorials': 'لینک‌ها و آموزش‌ها',
+    'They appear as buttons under the guide text, in both languages.': 'به شکل دکمه زیر متن راهنما و در هر دو زبان نشان داده می‌شوند.',
+    'The default texts are filled in. Press Save to apply them.': 'متن‌های پیش‌فرض جایگزین شدند. برای اعمال، «ذخیره» را بزنید.',
+    'Manual setup saved': 'تنظیم دستی ذخیره شد',
+    'Could not save the manual setup': 'ذخیرهٔ تنظیم دستی انجام نشد',
 }
 # Looked up with _t() on data the server sends, so no literal appears in the template.
 DYNAMIC = ('pause', 'resume', 'send')
