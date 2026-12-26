@@ -403,6 +403,8 @@ def _handle_wake_payload(raw) -> bool:
     if not isinstance(payload, dict):
         return False
     moment = time.time()
+    # A watch renewal is routine; anything else (a mutation) may end an earned pause.
+    routine = payload.get('reason') == 'dashboard'
     for value in _iter_server_ids(payload.get('server_ids')):
         sid = _coerce_server_id(value)
         if sid is None:
@@ -410,7 +412,7 @@ def _handle_wake_payload(raw) -> bool:
         # A nudge is a reason to re-evaluate, not a licence to retry a failing panel:
         # note_server_activity keeps the backoff window for a server in backoff.
         # share=False: this listener must never re-publish and loop on its own message.
-        note_server_activity(sid, now=moment, share=False, reason=None)
+        note_server_activity(sid, now=moment, share=False, reason=None, routine=routine)
     _wake.set()
     return True
 
@@ -553,7 +555,10 @@ def _new_server_state():
         # batch: one fetch in flight per server, and a nudge that arrives while that
         # fetch is running is remembered instead of being lost with the sleep it
         # interrupted (see mark_wake_pending / note_server_result).
-        'inflight': False, 'wake_pending': False,
+        'inflight': False, 'wake_pending': False, 'wake_urgent': False,
+        # Set after a successful read slower than its interval: routine watch renewals
+        # may not bring the server back before ``pause_until``.
+        'pause_until': 0.0, 'earned_pause_seconds': 0.0,
         'due_since': None, 'last_dispatch_delay_ms': None,
         'last_start_gap_ms': None, 'snapshot_revision': 0,
     }
@@ -857,13 +862,14 @@ def _apply_remote_watch(sid, moment) -> bool:
         return False
     if not _remote_watch_present(sid, moment):
         return False
-    soonest = moment + server_active_seconds()
+    soonest = max(moment + server_active_seconds(), state.get('pause_until') or 0.0)
     if float(state.get('next_due') or 0.0) > soonest:
         state['next_due'] = soonest
     return True
 
 
-def note_server_activity(server_id, *, now=None, ttl=None, share=True, reason='mutation') -> None:
+def note_server_activity(server_id, *, now=None, ttl=None, share=True, reason='mutation',
+                         routine=None) -> None:
     """Mark a server as worth watching (the operator looked at it, or Eve wrote to it).
 
     A panel that just became interesting is pulled in to the active wait as well: a
@@ -885,6 +891,7 @@ def note_server_activity(server_id, *, now=None, ttl=None, share=True, reason='m
     if state is None:
         return
     moment = time.time() if now is None else float(now)
+    routine = (reason == 'dashboard') if routine is None else routine
     window = server_active_ttl() if ttl is None else max(0.0, float(ttl))
     with _lock:
         state['active_until'] = max(state.get('active_until') or 0.0, moment + window)
@@ -893,8 +900,10 @@ def note_server_activity(server_id, *, now=None, ttl=None, share=True, reason='m
         state['watched'] = True
         if reason:
             state['watch_reason'] = str(reason)[:32]
+        if not routine:
+            state['pause_until'] = 0.0
         if not state.get('failures'):
-            soonest = moment + server_active_seconds()
+            soonest = max(moment + server_active_seconds(), state.get('pause_until') or 0.0)
             scheduled = float(state.get('next_due') or 0.0)
             if scheduled and scheduled > soonest:
                 state['next_due'] = soonest
@@ -902,7 +911,7 @@ def note_server_activity(server_id, *, now=None, ttl=None, share=True, reason='m
     # must not be lost either, or a mutation landing mid-poll stays invisible for a
     # whole cadence. note_server_result turns the flag into "due immediately". This is
     # local bookkeeping, so it happens whether or not the mark is also published.
-    mark_wake_pending(server_id, now=moment)
+    mark_wake_pending(server_id, now=moment, urgent=not routine)
     if not share:
         return
     sid = _coerce_server_id(server_id)
@@ -978,6 +987,7 @@ def note_fetch_started(server_id, *, now=None, queued_at=None) -> float:
         state['currently_fetching'] = True
         state['inflight'] = True
         state['due_since'] = None
+        state['pause_until'] = state['earned_pause_seconds'] = 0.0
         # Remember WHICH schedule this read is serving: the next one is measured from it
         # (period-preserving), so a read does not push the whole cadence out by its own
         # duration. While the read runs the panel carries a provisional schedule, so it
@@ -1002,7 +1012,7 @@ def note_fetch_started(server_id, *, now=None, queued_at=None) -> float:
     return delay
 
 
-def mark_wake_pending(server_id, *, now=None) -> bool:
+def mark_wake_pending(server_id, *, now=None, urgent=True) -> bool:
     """Remember that this server was nudged while a read of it was already running.
 
     The scheduler is level-triggered (it dispatches whatever is due), so the only thing
@@ -1017,6 +1027,7 @@ def mark_wake_pending(server_id, *, now=None) -> bool:
         if not state.get('inflight'):
             return False
         state['wake_pending'] = True
+        state['wake_urgent'] = bool(state.get('wake_urgent')) or urgent
         return True
 
 
@@ -1358,6 +1369,18 @@ def note_server_result(server_id, ok=None, *, now=None, duration_ms=None, change
     scheduled_due = base + interval + jitter
     state['next_due'] = (scheduled_due if scheduled_due > moment
                          else moment + interval + jitter)
+    # A read slower than its interval earns a pause as long as itself (at most the warm
+    # interval), so a busy fetcher is not reading HOT panels back to back.
+    try:
+        took = float(duration_ms or 0) / 1000.0
+    except (TypeError, ValueError):
+        took = 0.0
+    earned = (min(took, server_warm_seconds())
+              if outcome == 'FETCH_SUCCEEDED' and took > interval else 0.0)
+    state['earned_pause_seconds'] = earned
+    state['pause_until'] = moment + earned if earned else 0.0
+    if earned:
+        state['next_due'] = moment + max(interval, earned) + jitter
     state['backoff_seconds'] = interval if state.get('failures') else 0.0
     if duration_ms is not None:
         try:
@@ -1370,7 +1393,10 @@ def note_server_result(server_id, ok=None, *, now=None, duration_ms=None, change
     # A nudge that arrived while this read was running must not be swallowed by the
     # interval just computed: the panel is still wanted now, so it is due now. A failing
     # panel keeps its backoff window -- being nudged is not a reason to retry sooner.
-    if state.pop('wake_pending', False) and not state.get('failures'):
+    urgent = state.pop('wake_urgent', False)
+    if (state.pop('wake_pending', False) and not state.get('failures')
+            and (urgent or not earned)):
+        state['pause_until'] = state['earned_pause_seconds'] = 0.0
         state['next_due'] = moment
         state['due_since'] = moment
     # Mirror the scheduling row for the processes that do not own this schedule (a web
@@ -1814,6 +1840,7 @@ def publish_server_sync(server_id, *, now=None) -> bool:
         'last_success_at': state.get('last_fetch_success_at'),
         'last_failure_at': state.get('last_fetch_error_at'),
         'last_fetch_duration_ms': state.get('last_fetch_duration_ms'),
+        'earned_pause_seconds': state.get('earned_pause_seconds') or 0.0,
         'last_publish_at': moment,
         'last_snapshot_publish_at': state.get('last_snapshot_publish_at'),
         'next_due': next_due,
@@ -1956,6 +1983,14 @@ def _public_sync_row(sid, row, *, now) -> dict:
     # publish latency, while retaining the old floor for legacy rows.
     report_deadline = max(SERVER_SYNC_STALE_SECONDS,
                           report_interval + SERVER_SYNC_STALE_GRACE_SECONDS)
+    try:
+        pause = float(row.get('earned_pause_seconds') or 0.0)
+        if pause:
+            # The next report is one pause plus one more slow read away.
+            report_deadline = max(report_deadline, pause + SERVER_SYNC_STALE_GRACE_SECONDS
+                                  + float(row.get('last_fetch_duration_ms') or 0) / 1000.0)
+    except (TypeError, ValueError):
+        pass
     stale_report = report_age is not None and report_age > report_deadline
     next_due = row.get('next_due')
     health = row.get('sync_health') or 'down'
