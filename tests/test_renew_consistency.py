@@ -1201,6 +1201,23 @@ class RenewConsistencyTests(unittest.TestCase):
         self.assertEqual(credit, 600)
         self.assertEqual(Transaction.query.count(), 0)
 
+    def test_a_client_missing_from_one_inbound_is_explained_and_stays_uncertain(self):
+        gap = xui_adapter.classify_mutation_result(
+            False, {'success': False, '_eve_http_status': 200},
+            'Something went wrong (inbound 29: empty client ID\n)', may_be_partial=True)
+        for lang, wording in (('en', 'do not renew again'), ('fa', 'دوباره تمدید نکنید')):
+            with self.subTest(lang=lang):
+                if lang == 'fa':
+                    self.doCleanups()
+                    self.setUp()
+                status, payload, operation, credit = self._reseller_renewal_with_a_failed_write(
+                    gap, 'renew-op-gap-' + lang, lang=lang)
+                self.assertEqual(status, '400', payload)
+                self.assertIn('empty client ID', payload['error'])
+                self.assertIn(wording, payload['error'])
+                self.assertEqual(operation.state, 'needs_reconciliation')
+                self.assertEqual(credit, 600)
+
     def test_recheck_recovery_does_not_repeat_business_or_panel_mutations(self):
         self._seed_cache(cap=5 * GB, up=0, down=0, age_seconds=0)
         self.panel.cap = 5 * GB

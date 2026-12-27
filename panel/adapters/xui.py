@@ -661,6 +661,25 @@ class PanelMutationResult:
         }
 
 
+def _v3_inbounds_missing_client(error) -> list:
+    """Inbound ids from a refusal made only of ``inbound N: empty client ID``.
+
+    3x-ui says that when the inbound's own client list lost the client. Any other
+    cause in the same message returns [] so that nothing is repaired.
+    """
+    text = str(error or '')
+    wrapped = re.search(r'\((.*)\)\s*$', text, re.S)
+    ids = []
+    for line in (wrapped.group(1) if wrapped else text).splitlines():
+        if not line.strip():
+            continue
+        match = re.fullmatch(r'inbound (\d+): empty client ID', line.strip(), re.I)
+        if not match:
+            return []
+        ids.append(int(match.group(1)))
+    return ids
+
+
 def classify_mutation_result(ok, response=None, error=None, *,
                              may_be_partial=False) -> PanelMutationResult:
     """Turn one (ok, response, error) triple into a structured mutation result."""
@@ -906,12 +925,26 @@ def v3_update_client_result(server, session_obj, email, client: dict, *,
                     "could not read the client's current device limit; refusing to update "
                     "because the panel would reset it to 0")
         preserved = xui_compat.preserved_limit_hwid(snapshot)
-    ok, response, error = _v3_post(
-        server, session_obj,
-        f"/panel/api/clients/update/{quote(email, safe='')}",
-        _v3_client_payload(client, limit_hwid=preserved),
-        timeout=timeout)
-    return classify_mutation_result(ok, response, error, may_be_partial=not ok)
+    path = f"/panel/api/clients/update/{quote(email, safe='')}"
+    payload = _v3_client_payload(client, limit_hwid=preserved)
+    ok, response, error = _v3_post(server, session_obj, path, payload, timeout=timeout)
+    result = classify_mutation_result(ok, response, error, may_be_partial=not ok)
+    missing = [] if ok else _v3_inbounds_missing_client(error)
+    if not missing:
+        return result
+    restored, restore_error = v3_restore_inbound_clients(
+        server, session_obj, email, missing, timeout=timeout)
+    if not restored:
+        result.error = f"{result.error}; restoring the client failed: {restore_error}"[:500]
+        return result
+    # The payload holds absolute values, so sending it again is safe. Once only.
+    ok, response, error = _v3_post(server, session_obj, path, payload, timeout=timeout)
+    retried = classify_mutation_result(ok, response, error, may_be_partial=not ok)
+    if retried.http_status == 403:
+        # A 403 reads as "nothing was written", but the first send already wrote.
+        result.error = f"{result.error}; retry failed: {retried.error}"[:500]
+        return result
+    return retried
 
 
 def v3_enable_client(server, session_obj, email, client: dict, *,
@@ -1166,6 +1199,26 @@ def v3_attach_client(server, session_obj, email, inbound_ids: list):
         f"/panel/api/clients/{quote(email, safe='')}/attach",
         {"inboundIds": list(inbound_ids or [])},
     )
+
+
+def v3_restore_inbound_clients(server, session_obj, email, inbound_ids: list, *,
+                               timeout=(3, 20)):
+    """Put a client back into inbound lists that lost it. Returns (ok, error).
+
+    ``attach`` only checks the client-inbound link, which is still there;
+    ``bulkAttach`` checks the inbound's real client list.
+    """
+    ok, response, error = _v3_post(
+        server, session_obj, "/panel/api/clients/bulkAttach",
+        {"emails": [email], "inboundIds": list(inbound_ids)}, timeout=timeout)
+    if not ok:
+        return False, error
+    obj = response.get('obj')
+    errors = obj.get('errors') if isinstance(obj, dict) else None
+    # Per-inbound failures arrive with success:true.
+    if errors:
+        return False, '; '.join(str(item) for item in errors)
+    return True, None
 
 
 def v3_detach_client(server, session_obj, email, inbound_ids: list):
