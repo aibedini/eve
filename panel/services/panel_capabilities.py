@@ -272,6 +272,28 @@ def blocked_capabilities(*, probe_state: str, reason: str, version=None,
     )
 
 
+def _compat_from_snapshot(server):
+    """Resolve compatibility from the shared status snapshot, or None.
+
+    Only the background process fills the compat cache; the web process has the
+    version in the snapshot only. No version resolves nothing, so no "unknown"
+    gets cached.
+    """
+    from panel.adapters import xui            # deferred: peer layer, avoids a cycle
+    from panel.core.redis_client import GLOBAL_SERVER_DATA
+
+    try:
+        server_id = int(server.id)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    for row in GLOBAL_SERVER_DATA.get('servers_status') or []:
+        if isinstance(row, dict) and str(row.get('server_id')) == str(server_id):
+            if not str(row.get('xui_version') or '').strip():
+                return None
+            return xui.resolve_server_compatibility(server, status_payload=row)
+    return None
+
+
 def capabilities_for(server, session_obj=None, *, force: bool = False):
     """Resolve the capabilities for one server, fail-closed on an unproven probe.
 
@@ -283,6 +305,8 @@ def capabilities_for(server, session_obj=None, *, force: bool = False):
     from panel.services import xui_compat
 
     compat = xui_compat.cached_compatibility(getattr(server, 'id', None))
+    if compat is None:
+        compat = _compat_from_snapshot(server)     # before the probe, which reads it
     profile = getattr(compat, 'profile', None) if compat is not None else None
     version = None
     if compat is not None:

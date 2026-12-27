@@ -1,5 +1,12 @@
 ﻿# Changelog - Eve
 
+## [2.28.11] - 2026-12-27
+
+### Fixed
+
+- The web panel now knows which 3x-ui version a server runs, even before it has looked it up itself. Renewals on newer panels no longer treat them as an unknown future version.
+- Repairing a disabled client no longer reports success when the panel silently left the client disabled in an inbound. That inbound is now listed as failed.
+
 ## [2.28.10] - 2026-12-26
 
 ### Fixed

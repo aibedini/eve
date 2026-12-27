@@ -140,6 +140,8 @@ an inbound's client membership or client fields. EVE uses the first-class
 client add endpoint even for a single inbound and native attach/detach
 and verifies the returned client list if an older-panel fallback runs. A
 successful HTTP response alone is not evidence that membership changed.
+`enable` changes in an inbound update are ignored too; `bulkEnable` and the
+client update do repair the inbound copy.
 
 ### Additional operations in v3.12.0
 
