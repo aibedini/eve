@@ -2,949 +2,281 @@
 
 # ⚡ EVE
 
-### Enterprise Control Plane for 3x-ui Operations
+### One panel for all your 3x-ui servers
 
-**Manage panels. Automate customer lifecycle. Control resellers. Deliver notifications. Observe everything.**
+Clients, renewals, resellers, money, messages and server health in one place.
 
-A production-oriented operations platform for teams running **Sanaei 3x-ui** and compatible X-UI infrastructure at scale.
-
-<br />
+**English** · [فارسی](README_FA.md)
 
 [![Tests](https://github.com/aibedini/eve/actions/workflows/tests.yml/badge.svg)](https://github.com/aibedini/eve/actions/workflows/tests.yml)
 [![Security](https://github.com/aibedini/eve/actions/workflows/security.yml/badge.svg)](https://github.com/aibedini/eve/actions/workflows/security.yml)
 [![Docker](https://github.com/aibedini/eve/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/aibedini/eve/actions/workflows/docker-publish.yml)
 
-![EVE](https://img.shields.io/badge/EVE-2.7.35-6f42c1?style=flat-square)
-![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square\&logo=python\&logoColor=white)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Production-4169E1?style=flat-square\&logo=postgresql\&logoColor=white)
-![Redis](https://img.shields.io/badge/Redis-Realtime-DC382D?style=flat-square\&logo=redis\&logoColor=white)
-![3x-ui](https://img.shields.io/badge/3x--ui-3.7.x%20%7C%203.8.x-success?style=flat-square)
-![RTL](https://img.shields.io/badge/RTL-Persian%20Ready-blueviolet?style=flat-square)
-![Jalali](https://img.shields.io/badge/Calendar-Jalali-informational?style=flat-square)
+[![Release](https://img.shields.io/github/v/release/aibedini/eve?style=flat-square&color=6f42c1)](https://github.com/aibedini/eve/releases)
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+![3x-ui](https://img.shields.io/badge/3x--ui-3.7%20to%203.13-success?style=flat-square)
+![Languages](https://img.shields.io/badge/UI-Persian%20%7C%20English-blueviolet?style=flat-square)
 
-<br />
+[Install](#-install) · [Screenshots](#-screenshots) · [Features](#-features) · [3x-ui versions](#-supported-3x-ui-versions) · [Configuration](#️-configuration) · [Docs](#-documentation)
 
-**[Quick Start](#-quick-start) · [Features](#-what-eve-can-do) · [3x-ui Compatibility](#-3x-ui-compatibility) · [Architecture](#-architecture) · [Security](#-security-by-design) · [Documentation](#-documentation)**
+![EVE dashboard](docs/images/en/dashboard.png)
 
 </div>
 
----
+## 👋 What is EVE?
 
-## 👋 Meet EVE
+One 3x-ui panel is easy to run. Five panels, a few thousand clients and a group of resellers are not.
 
-Running one X-UI panel is easy.
+EVE connects to your existing [3x-ui](https://github.com/MHSanaei/3x-ui) panels and gives you one dashboard for all of them. You create and renew clients there, resellers work from their own wallet, customers get a clean subscription page, and you hear about a filtered server before your users tell you.
 
-Running **many panels, thousands of clients, resellers, renewals, notifications, accounting, monitoring, security controls and background workers** reliably is a completely different problem.
+EVE does not replace 3x-ui. Your panels keep running as they are, and EVE talks to them through their API.
 
-**EVE is the operational layer built for that problem.**
+## 🚀 Install
 
-It turns multiple 3x-ui installations into a unified control plane with centralized client lifecycle management, reseller commerce, automated messaging, observability, security controls and production-grade background processing.
+### 🐧 Ubuntu
 
-> **One place to operate your entire X-UI infrastructure — without losing control of what happens underneath.**
-
----
-# 📦 Deployment
-
-EVE supports multiple installation models.
-
-## Ubuntu / Debian
+Run this as **root**:
 
 ```bash
 bash <(curl -Ls https://raw.githubusercontent.com/aibedini/eve/main/setup.sh)
 ```
 
-> For production environments, review the installer and configure production secrets before exposing EVE to the network.
-
----
-
-## 🐳 Docker
-
-Build the offline-capable Docker bundle:
-
-```bash
-bash scripts/docker/build-offline-bundle.sh
-```
-
-See:
-
-* [`DOCKER.md`](DOCKER.md)
-* [`OFFLINE_INSTALL.md`](OFFLINE_INSTALL.md)
-* [`OFFLINE_INSTALL_FA.md`](OFFLINE_INSTALL_FA.md)
-
----
-
-## ✨ What EVE can do
-
-| Area                           | Capability                                                                         |
-| ------------------------------ | ---------------------------------------------------------------------------------- |
-| 🖥️ **Multi-Panel Operations** | Manage multiple Sanaei 3x-ui and compatible X-UI servers from a single dashboard   |
-| 👤 **Client Lifecycle**        | Create, edit, renew, enable, disable, reset, rotate and safely mutate clients      |
-| 📊 **Traffic Intelligence**    | Track quota, consumption, expiry, activity and lifecycle state                     |
-| 🔗 **Subscriptions**           | Generate and manage subscription links, QR codes and multi-inbound subscriptions   |
-| 💳 **Reseller Platform**       | Wallets, packages, tariffs, ownership, permissions, receipts and financial ledgers |
-| 📨 **Smart Messaging**         | SMS, Telegram and WhatsApp workflows for lifecycle and customer communication      |
-| ⚡ **Realtime Updates**         | Redis snapshots, delta synchronization, adaptive refresh and SSE updates           |
-| 🩺 **EVE Doctor**              | Operational diagnostics for panels, workers, queues, telemetry and infrastructure  |
-| 🔐 **Security**                | MFA, WebAuthn, RBAC, encryption, TLS policy, audit trails and secret protection    |
-| 🧠 **Lifecycle Automation**    | Durable state transitions and notification workflows tied to real service state    |
-| 🌐 **Localized Operations**    | Persian/RTL UX, Jalali dates and Asia/Tehran-aware operations                      |
-| 📦 **Flexible Deployment**     | Native Linux, Docker and offline / restricted-network installation                 |
-
----
-
-# 🚀 Core Features
-
-## 🖥️ Unified Multi-Panel Control
-
-Operate your infrastructure without jumping between panel tabs.
-
-EVE provides a centralized operational view across multiple servers and panels.
-
-It understands:
-
-* Servers
-* Inbounds
-* Clients
-* Traffic
-* Expiry
-* Quotas
-* Subscription links
-* QR codes
-* Connection state
-* Panel health
-* Panel compatibility
-
-Panel operations are isolated per server so activity on one infrastructure node does not unnecessarily block the others.
-
----
-
-## 👤 Safe Client Lifecycle Management
-
-Client operations are not treated as simple JSON edits.
-
-EVE maintains lifecycle semantics around operations such as:
-
-```text
-Create
-   ↓
-Active
-   ↓
-Near Expiry / Low Traffic
-   ↓
-Renew / Extend / Refill
-   ↓
-Active
-   ↓
-Expired / Depleted
-```
-
-Common actions include:
-
-* Client creation
-* Renewal
-* Expiry modification
-* Quota changes
-* Traffic reset
-* Enable / disable
-* Credential rotation
-* Subscription regeneration
-* QR generation
-* Multi-inbound assignments
-
-### 🛡️ Mutation Safety
-
-EVE protects fields owned by newer versions of 3x-ui.
-
-For example, on supported 3.7/3.8 panels, unrelated client updates preserve the authoritative:
-
-```text
-limitHwid
-```
-
-value instead of accidentally resetting the operator's device limit.
-
-If EVE cannot safely read a field that must be preserved, the mutation **fails closed** rather than silently damaging panel configuration.
-
----
-
-# 🔄 Lifecycle Intelligence
-
-EVE does more than periodically scan accounts.
-
-Modern EVE releases maintain a durable view of the **last observed service state**.
-
-```mermaid
-flowchart LR
-    A[3x-ui Panel] --> B[Telemetry Fetch]
-    B --> C[Canonical Service State]
-    C --> D{State Changed?}
-
-    D -->|No| E[Update Snapshot]
-    D -->|Yes| F[Durable Transition Event]
-
-    F --> G[Notification Outbox]
-    G --> H[Delivery Worker]
-    H --> I[GMweb / Telegram / WhatsApp]
-```
-
-A service transition can represent events such as:
-
-* Low remaining volume
-* Volume exhausted
-* Near expiry
-* Expired
-* Renewed
-* Reactivated
-
-The first observation establishes a baseline instead of generating a notification storm.
-
----
-
-## 📨 Durable Notification Pipeline
-
-Lifecycle notifications use a durable event pipeline instead of relying only on periodic scanning.
-
-EVE provides:
-
-### 🧾 Durable observed state
-
-Each service has a canonical observed state.
-
-### 📬 Durable notification outbox
-
-Transitions produce persistent notification events.
-
-### 🔒 Idempotency
-
-Deterministic event identities prevent multiple workers from independently creating duplicate logical events.
-
-### 🕐 Delivery leasing
-
-Workers lease events before delivery to reduce duplicate sends.
-
-### ♻️ Reconciliation
-
-Periodic scanning remains available as a safety net if a realtime transition is missed.
-
-### 🚫 Stale reminder cancellation
-
-When a customer renews, EVE advances the lifecycle generation and retires notifications associated with the previous lifecycle.
-
-That means a queued **"your service has expired"** reminder should not remain valid after the same service has already been renewed.
-
----
-
-# 📱 Messaging & Customer Engagement
-
-EVE can automate communication across multiple channels.
-
-### SMS
-
-Integration with **GMweb** supports lifecycle messaging and delivery workflows.
-
-### Telegram
-
-Telegram bots can support:
-
-* Purchases
-* Trial access
-* Emergency access
-* Membership gates
-* Receipts
-* Customer support
-* Reseller operations
-
-### WhatsApp
-
-Compatible gateway integrations support WhatsApp messaging workflows.
-
-### Messaging controls
-
-EVE includes operational protections such as:
-
-* Shared cooldowns
-* Quiet hours
-* Daily limits
-* Hourly limits
-* Recipient pacing
-* Opt-out tags
-* Age cutoffs
-* Rate-limit backoff
-* Retry handling
-* Circuit breakers
-* Searchable delivery history
-
----
-
-# 💳 Reseller & Commerce Platform
-
-EVE includes a built-in commerce layer for reseller-based operations.
-
-### 💰 Wallets
-
-Maintain prepaid reseller balances with durable financial history.
-
-### 📦 Package Marketplace
-
-Create volume/time packages for reseller purchase.
-
-### 🧮 Flexible Pricing
-
-Support:
-
-* Day-based pricing
-* GB-based pricing
-* Custom reseller tariffs
-* Gift traffic
-* Frozen transaction pricing
-
-### 🔐 Ownership
-
-Control which reseller owns or can operate each service.
-
-### 🌍 Server Visibility
-
-Restrict reseller access to selected servers.
-
-### 🧾 Financial Records
-
-Support operational records including:
-
-* Wallet transactions
-* Deposits
-* Receipts
-* Statements
-* CSV exports
-* Jalali financial views
-
-Financial transactions are recorded durably rather than being reconstructed from current balances.
-
----
-
-# 🔗 Subscription Management
-
-EVE manages customer subscription delivery while respecting differences between 3x-ui versions.
-
-Supported workflows include:
-
-* Native protocol links
-* Subscription URLs
-* JSON subscriptions
-* Clash-compatible subscriptions
-* Multi-inbound subscriptions
-* QR codes
-* Subscription metadata caching
-
-For certified 3.8 panels, EVE can use authoritative panel subscription paths instead of assuming the panel still uses a default `/sub/` path.
-
-When panel metadata is unavailable, fallback behavior is visible through **EVE Doctor** rather than silently hidden.
-
----
-
-# 🧠 3x-ui Compatibility
-
-EVE does not assume every 3x-ui release behaves identically.
-
-Version-specific behavior is centralized inside:
-
-```text
-panel/services/xui_compat.py
-```
-
-Panel versions are normalized into compatibility families and receive only behavior explicitly certified for that family.
-
-## Compatibility Matrix
-
-| 3x-ui Version   | EVE Profile   |       Status | Notes                                                                                                    |
-| --------------- | ------------- | -----------: | -------------------------------------------------------------------------------------------------------- |
-| Legacy / pre-v3 | `legacy`      |  🟡 Retained | Existing legacy compatibility                                                                            |
-| `3.3.x – 3.6.x` | `baseline_v3` |  🟡 Baseline | Existing v3 behavior preserved                                                                           |
-| **`3.7.x`**     | `xui_3_7`     | 🟢 Certified | Scoped API tokens, `limitHwid`, lifecycle automation awareness, AmneziaWG-era API behavior               |
-| **`3.8.x`**     | `xui_3_8`     | 🟢 Certified | 3.7 behavior + 3.8 authentication semantics, dynamic subscription paths and 3.8-era protocol/API changes |
-| `3.9.x+`        | `baseline_v3` | ⚪ Unverified | Safe baseline + `future_version_uncertified` warning                                                     |
-| Unknown         | `baseline_v3` | ⚪ Unverified | No version guessing; explicit warning                                                                    |
-
-## 🔎 Local-First Version Detection
-
-EVE does not need GitHub access from every managed panel just to determine the panel version.
-
-The primary source is the panel itself:
-
-```http
-GET /panel/api/server/status
-```
-
-using:
-
-```text
-obj.panelVersion
-```
-
-Remote update metadata is treated as corroborating information rather than the source of truth.
-
----
-
-## 🔑 3x-ui Authentication Awareness
-
-Modern 3x-ui versions distinguish authentication and authorization failures.
-
-EVE understands the difference between:
-
-| Response | Meaning                                     |
-| -------- | ------------------------------------------- |
-| `2xx`    | Successful request                          |
-| `401`    | Invalid, expired or rotated credential      |
-| `403`    | Valid authentication but insufficient scope |
-| `404`    | Route/capability may not exist              |
-
-Authentication failures are **never automatically interpreted as "old panel."**
-
-This prevents a broken API token from causing EVE to silently switch to an incompatible legacy API path.
-
----
-
-# ⚡ Realtime Data Plane
-
-EVE is designed around bounded, incremental synchronization instead of continuously rebuilding the entire world.
-
-The runtime includes:
-
-* Redis-backed server snapshots
-* Delta synchronization
-* Per-server refresh coordination
-* Adaptive polling
-* Shared refresh/watch state
-* Bounded panel access
-* Usage rollups
-* SSE live updates
-* Background queues
-
----
-
-## 🧭 Monotonic Fetch Ordering
-
-Multiple requests to the same panel may finish out of order.
-
-EVE assigns monotonic fetch sequences so an older, slower request cannot overwrite data from a newer request.
-
-```text
-Fetch #101 ────────────────┐
-                          │ returns late ❌ rejected
-Fetch #102 ────────┐       │
-                   └───────┴─ ✅ accepted
-```
-
-This protects dashboard and notification state from stale panel responses.
-
----
-
-# 🩺 EVE Doctor
-
-Operational health should be observable — not guessed.
-
-EVE Doctor exposes diagnostics for areas such as:
-
-* Panel reachability
-* Panel compatibility
-* Authentication state
-* Telemetry freshness
-* Worker heartbeat
-* Notification queues
-* Retry exhaustion
-* Redis availability
-* Database health
-* Background processing
-* Subscription fallback state
-* Infrastructure drift
-
-Diagnostic endpoints expose operational state while avoiding sensitive values such as:
-
-* Passwords
-* API tokens
-* Private keys
-* Phone numbers
-* Message bodies
-
----
-
-# 📊 Observability
-
-EVE includes operational visibility across the application stack.
-
-Examples include:
-
-* Request correlation IDs
-* HTTP metrics
-* Background-worker health
-* Panel coverage
-* Queue depth
-* Oldest event age
-* Retry counters
-* Delivery status
-* Panel freshness
-* Audit verification
-* Database checks
-* Disk checks
-* Static asset checks
-
-Every response can participate in request tracing through:
-
-```http
-X-Request-ID
-```
-
----
-
-# 🔐 Security by Design
-
-EVE treats infrastructure credentials and customer data as production secrets.
-
-Security controls include:
-
-### 🔑 Authentication
-
-* Rate-limited authentication
-* Strong password hashing
-* Secure sessions
-* Secure cookies
-* MFA
-* WebAuthn
-* Step-up authentication
-
-### 🛂 Authorization
-
-* Permission-based RBAC
-* Reseller scopes
-* Ownership checks
-* Allowed-server policies
-* Superadmin boundaries
-
-### 🔒 Secret Protection
-
-* Encrypted panel credentials
-* Key versioning
-* Private-key protection
-* Encrypted backup support
-* TLS enforcement policies
-
-### 🧾 Auditability
-
-Sensitive operations are recorded in a tamper-evident audit trail.
-
-Audit entries include operational metadata and are protected using a hash chain so unexpected modification or deletion can be detected.
-
-### 📁 Upload Security
-
-Uploaded application files are validated by actual file characteristics rather than trusting extensions alone.
-
----
-
-# 🚄 Performance Engineering
-
-Performance behavior is documented and tested as an engineering contract.
-
-EVE includes work around:
-
-* Per-server snapshot caching
-* Delta refresh
-* Adaptive polling
-* Query budgets
-* Database indexes
-* Connection pooling
-* Response serialization
-* Subscription caching
-* Scoped refresh locks
-* Bounded panel concurrency
-* Mutation latency
-* O(1) panel-scale mutation behavior
-* Live SSE updates
-
-Performance documentation and measured baselines live under:
-
-```text
-docs/performance/
-```
-
----
-
-# 🏗️ Architecture
-
-```mermaid
-flowchart TB
-
-    UI["🌐 Browser / Dashboard"]
-    TG["🤖 Telegram"]
-    API["🔌 API Clients"]
-
-    UI --> WEB
-    TG --> WEB
-    API --> WEB
-
-    WEB["Flask Control Plane<br/>Auth · RBAC · Routes"]
-
-    WEB --> SERVICES
-    WEB --> CACHE
-
-    SERVICES["Domain Services<br/>Lifecycle · Billing · Ownership<br/>Subscriptions · Backup"]
-
-    SERVICES --> XUI
-    SERVICES --> DB
-
-    XUI["🖥️ 3x-ui / X-UI Panels"]
-
-    DB[("🐘 PostgreSQL")]
-    CACHE[("⚡ Redis")]
-
-    JOBS["⚙️ Background Plane<br/>Refresh · Messaging · Usage<br/>Schedulers · Watchdog"]
-
-    JOBS --> DB
-    JOBS --> CACHE
-    JOBS --> XUI
-
-    MSG["📨 GMweb / Telegram / WhatsApp"]
-
-    JOBS --> MSG
-```
-
----
-
-## 🧩 Code Organization
-
-New domain logic follows one-way dependency boundaries under `panel/`.
-
-```text
-panel/
-├── core/
-│   ├── Redis
-│   ├── locks
-│   ├── snapshots
-│   ├── phones
-│   └── transport primitives
-│
-├── models/
-│   ├── core
-│   ├── finance
-│   ├── telegram
-│   └── operations
-│
-├── adapters/
-│   └── xui.py
-│
-├── services/
-│   ├── lifecycle
-│   ├── subscriptions
-│   ├── billing
-│   ├── ownership
-│   ├── backup
-│   └── BNQO
-│
-├── routes/
-│   └── authenticated domain blueprints
-│
-├── jobs/
-│   ├── refresh
-│   ├── messaging
-│   ├── usage
-│   ├── schedulers
-│   └── watchdog
-│
-└── migrate.py
-```
-
-The application bootstrap and compatibility boundary remain integrated with `app.py` while domain-specific code continues moving toward explicit modules.
-
----
-
-# 🧱 Production Runtime
-
-A typical production deployment separates interactive requests from background processing.
-
-```mermaid
-flowchart LR
-
-    NGINX["Reverse Proxy"] --> GUNI["Gunicorn"]
-    GUNI --> APP["EVE Web"]
-
-    APP --> PG[("PostgreSQL")]
-    APP --> REDIS[("Redis")]
-
-    REDIS --> WORKERS["Background Workers"]
-    WORKERS --> PANELS["3x-ui Panels"]
-    WORKERS --> GATEWAYS["Messaging Gateways"]
-
-```
-
-### Main components
-
-| Component         | Responsibility                                    |
-| ----------------- | ------------------------------------------------- |
-| Gunicorn          | Web/control-plane requests                        |
-| PostgreSQL        | Durable application state                         |
-| Redis             | Shared snapshots, coordination and realtime state |
-| Refresh workers   | Panel synchronization                             |
-| Messaging workers | Notification delivery                             |
-| Usage workers     | Traffic and usage processing                      |
-| Schedulers        | Periodic operations                               |
-| Watchdog          | Runtime health monitoring                         |
-
----
-
-# 🌍 Persian-First Operations
-
-EVE includes first-class support for environments where Persian UX is not an afterthought.
-
-Features include:
-
-* RTL interfaces
-* Persian text flows
-* Jalali dates
-* Jalali financial statements
-* Tehran timezone-aware workflows
-* Localized messaging and operational views
-
----
-
-
-# 🧑‍💻 Development
-
-## Requirements
-
-```text
-Python 3.11+
-PostgreSQL
-Redis
-```
-
-Clone the repository:
+Choose `1` in the menu. The installer asks for your domain, an admin username and password, and the database (PostgreSQL is recommended, SQLite also works). When it finishes, it prints the panel address.
+
+After that, type `eve` on the server any time to open the management menu:
+
+| Need | Menu option |
+| --- | --- |
+| ⬆️ Update from GitHub, or from a ZIP file | `2` or `3` |
+| 🔒 SSL with Let's Encrypt, or self-signed | `4` or `5` |
+| 🐘 Move from SQLite to PostgreSQL | `6` |
+| 🚚 Move everything from another server over SSH | `7` |
+| 🩺 Check services, read logs, restart | `h` |
+
+### 🐳 Docker
 
 ```bash
 git clone https://github.com/aibedini/eve.git
 cd eve
+cp .env.docker.example .env
+nano .env        # set DOMAIN, POSTGRES_PASSWORD and INITIAL_ADMIN_PASSWORD
+docker compose pull
+docker compose up -d
 ```
 
-Create the virtual environment:
+The first start uses plain HTTP. For a trusted certificate set `SSL_MODE=letsencrypt` in `.env`. Details are in [DOCKER.md](DOCKER.md).
+
+> [!NOTE]
+> The Compose file does not start the Telegram bot worker yet. If you need the customer bot, use the Ubuntu installer.
+
+### 📴 Server without internet access
+
+Build a bundle on a machine that has internet, copy it over and install from it: [offline guide](OFFLINE_INSTALL.md).
+
+### ✅ First steps
+
+1. Log in and open **Servers → Add Server**. Enter the panel address with a username and password, or an API token on 3x-ui v3.
+2. Open the dashboard. Your inbounds and clients appear after the first sync.
+3. Set the panel language and calendar in **Settings**.
+4. Create packages, then add resellers in **Users** if you have any.
+
+## 📸 Screenshots
+
+These are real EVE pages filled with made-up data.
+
+**🖥️ Servers:** live speed, CPU and RAM, panel version, and a clear mark on a server that is filtered in Iran.
+
+![Servers page](docs/images/en/servers.png)
+
+**📱 Subscription page:** what your customer sees. On the left the server is filtered, so the page says so by itself.
+
+<p align="center"><img src="docs/images/en/subscription.png" width="620" alt="Customer subscription page"></p>
+
+<details>
+<summary><b>More screenshots</b> (renewals, finance, page templates)</summary>
+
+<br>
+
+**⏰ Renewal monitor**
+
+![Renewal monitor](docs/images/en/monitor.png)
+
+**💰 Finance**
+
+![Finance page](docs/images/en/finance.png)
+
+**🎨 Subscription page templates**
+
+![Page template editor](docs/images/en/page-template.png)
+
+</details>
+
+## ✨ Features
+
+### 👤 Clients
+
+- Create, edit, renew, enable, disable, reset traffic, rotate credentials and delete, on any server
+- One row per client, even when the client is in several inbounds or on a shared 3x-ui node
+- Renewals show each step live: connecting, applying, verifying. EVE reads the result back from the panel before it reports success
+- Cancel a pending purchase or renewal, or reverse a finished one, with a refund to the wallet it was paid from
+- An Activity list that shows what is running, what is done and what failed
+
+### 🚨 Servers and filtering
+
+- Tests every server from Iran and from abroad, and tells apart "filtered in Iran", "Iran access" (no international connection) and "no response"
+- Sends a Telegram alert when the state changes and again when the server recovers
+- Shows the state on the dashboard and in the customer's subscription page, with no manual announcement
+- Restarts X-UI once a day in the quietest half hour, for the servers you choose (the panel must be on HTTPS)
+- **Pulse** tests real configs for latency, packet loss and speed, from the EVE server or from a remote agent
+- **Links (BNQO)** watches the network path between your servers with a small agent on each side
+
+> [!NOTE]
+> Filtering checks are off by default. When you turn them on in the Servers page, EVE sends the IP and port of your enabled servers to check-host.net and Globalping. These tests cannot detect a block that exists only on Hamrah-e Aval (MCI) mobile internet. For that case you can set the message by hand for each server.
+
+### 📱 Subscription page
+
+- Usage, remaining days, server status, QR code, app guides and FAQ, in Persian or English
+- Five templates, with sections you reorder by dragging and a live preview
+- Each config shows its inbound name, so customers know which one to use
+- Editable manual setup guide, with your own text, tutorials and download links
+- Announcements for selected servers, backup configs, and online chat
+- Custom subscriptions, to put any set of configs behind one link
+
+### 💼 Resellers and money
+
+- A wallet for each reseller, plus server and inbound access limits
+- Global or personal packages, prices per GB and per day, and volume tariffs
+- Bank cards, deposit receipts with approval, and transactions
+- Monthly income, cost and profit by day and by bank card
+- Reseller statements with Excel export
+- A support team with its own roles, limits, commission and payroll
+
+### 🤖 Telegram bot
+
+- Customers buy, renew, check their services, charge their wallet and contact support
+- Free trial, emergency access, invite links, promo codes and required channel membership
+- Each reseller can have their own bot
+- Scheduled X-UI panel backups to Telegram
+- The bot can go out through a proxy or Xray when Telegram is blocked on the server
+
+### 📨 SMS and WhatsApp
+
+- Reminders before expiry, on low volume, and after the service ends
+- SMS Center shows who will get a message, who was skipped and why, and whether the message was delivered
+- Quiet hours, daily limits and opt-out, and a reminder is dropped when the customer renews first
+- Follow-up for idle accounts and for customers who did not renew
+
+> [!NOTE]
+> SMS is sent through a GMweb gateway, and WhatsApp needs a compatible gateway. Neither is included in EVE.
+
+### 🔐 Security and maintenance
+
+- Two-factor login with an authenticator app or a security key
+- Separate permissions for each role, and an audit log that shows tampering
+- Panel passwords and tokens are stored encrypted
+- Scheduled database backups, and a full backup for moving to a new server
+- **EVE Doctor** checks panels, workers, queues, Redis and the database
+- Update from the dashboard or from the `eve` menu
+
+### 🌍 Made for Persian too
+
+The main pages, the bot and the subscription page work in Persian and English, right to left, with Jalali dates and Tehran time. A few less-used pages are still English only.
+
+## 🧩 Supported 3x-ui versions
+
+| 3x-ui | Status | Notes |
+| --- | :---: | --- |
+| `3.7` to `3.13` | ✅ Certified | Checked against the source of each version |
+| `3.3.1` to `3.6` | 🟢 Supported | Baseline v3 behavior |
+| `3.0` to `3.3.0` and `2.x` | 🟡 Limited | Client management works, but EVE cannot read some panel settings or restart the panel |
+| `3.14` and newer | ⚪ Not checked yet | EVE uses the safe baseline and shows a warning |
+
+EVE detects the version from the panel itself. The full list of endpoints it uses is in the [endpoint registry](docs/XUI_ENDPOINT_REGISTRY.md).
+
+## ⚙️ Configuration
+
+The installer and the Docker image create the secrets for you. You need this table only for a manual setup.
+
+| Variable | What it does |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL address. Without it EVE uses SQLite |
+| `REDIS_URL` | Redis address, shared by the web and background processes |
+| `SESSION_SECRET` | Signs login sessions. Required in production |
+| `SERVER_PASSWORD_KEY` | Fernet key that encrypts panel passwords. Required in production |
+| `EVE_BACKUP_KEY` | Key that encrypts backup files |
+| `INITIAL_ADMIN_USERNAME`, `INITIAL_ADMIN_PASSWORD` | First admin account |
+
+> [!WARNING]
+> Keep a copy of `SERVER_PASSWORD_KEY` and `EVE_BACKUP_KEY` somewhere safe. Without them you cannot read saved panel passwords or open encrypted backups.
+
+## 🏗️ How it works
+
+```mermaid
+flowchart LR
+    A["🌐 Admins and resellers"] --> WEB["EVE web"]
+    B["📱 Subscription page"] --> WEB
+    C["🤖 Telegram bot"] --> DB
+    WEB --> DB[("PostgreSQL")]
+    WEB <--> R[("Redis")]
+    BG["⚙️ Background worker"] <--> R
+    BG --> DB
+    WEB --> X["🖥️ 3x-ui panels"]
+    BG --> X
+    C --> X
+    BG --> M["📨 SMS, WhatsApp, Telegram"]
+```
+
+The web process answers requests. The background worker reads the panels, sends messages and runs scheduled jobs, so a slow panel does not block the dashboard.
+
+## 🧑‍💻 Development
+
+You need Python 3.11 or newer. SQLite is enough for local work.
 
 ```bash
-python -m venv .venv
+git clone https://github.com/aibedini/eve.git
+cd eve
+python3 -m venv .venv
 source .venv/bin/activate
-```
-
-Install locked dependencies:
-
-```bash
 pip install --require-hashes -r requirements.lock
-```
 
-Configure the environment:
+export FLASK_ENV=development
+export INITIAL_ADMIN_PASSWORD='choose-a-password'
+export EVE_SKIP_IMPORT_MIGRATIONS=1
 
-```bash
-export DATABASE_URL='postgresql://user:password@localhost/eve'
-export SESSION_SECRET='replace-with-a-random-secret'
-export INITIAL_ADMIN_PASSWORD='replace-before-first-login'
-```
-
-Start EVE:
-
-```bash
+python -m panel.migrate
 python app.py
 ```
 
----
+Open `http://127.0.0.1:5000` and log in as `admin`.
 
-# ⚙️ Important Configuration
-
-| Variable                 | Description                               |
-| ------------------------ | ----------------------------------------- |
-| `DATABASE_URL`           | PostgreSQL connection URL                 |
-| `SESSION_SECRET`         | Flask session-signing secret              |
-| `INITIAL_ADMIN_PASSWORD` | Initial administrator password            |
-| `SERVER_PASSWORD_KEY`    | Encryption key for stored panel secrets   |
-| `EVE_BACKUP_KEY`         | Encryption key for protected backup files |
-| `REDIS_URL`              | Redis coordination and snapshot store     |
-
-Never commit:
-
-```text
-.env
-credentials
-database dumps
-runtime databases
-private keys
-backup archives
-logs containing secrets
-virtual environments
-local agent/cache output
-```
-
----
-
-# ✅ Quality Gates
-
-Before a release, EVE can be validated with:
+The code lives in `panel/` (models, services, routes, jobs), and `app.py` ties it together. Before you send a pull request, run the tests for the files you changed:
 
 ```bash
-python -m pytest -q
-
-python scripts/release_check.py --profile ci
-
-python scripts/ui_design_audit.py --check
-
-python -m pytest -q tests/test_docs_index.py
-
-git diff --check
+pip install pytest
+python scripts/affected_tests.py --tier 1 --changed panel/routes/clients.py
 ```
 
-CI also includes controls and checks such as:
+## 📚 Documentation
 
-* Unit tests
-* Integration tests
-* Compatibility contract tests
-* Performance/SLO checks
-* Mutation-scale tests
-* CodeQL
-* Gitleaks
-* `pip-audit`
-* Trivy
-* Forbidden-artifact detection
-* Docker release guards
-* SBOM generation
-* Provenance attestations
+| Topic | Link |
+| --- | --- |
+| 📘 All documents | [docs/README.md](docs/README.md) |
+| 🛠️ Daily operations | [OPERATIONS_RUNBOOK.md](docs/OPERATIONS_RUNBOOK.md) |
+| 🏷️ Packages and pricing | [PRICING_GUIDE.md](docs/PRICING_GUIDE.md) |
+| 🎧 Support team | [SUPPORT_GUIDE.md](docs/SUPPORT_GUIDE.md) |
+| 🌐 BNQO network monitoring | [docs/bnqo](docs/bnqo/README.md) |
+| 🔐 Security | [docs/security/ARCHITECTURE.md](docs/security/ARCHITECTURE.md) |
+| 📝 What changed | [CHANGELOG.md](CHANGELOG.md) |
 
----
+## 🤝 Help and contributing
 
-# 🧪 Reliability Principles
+Found a bug or have an idea? Open an [issue](https://github.com/aibedini/eve/issues). Please remove passwords, tokens, phone numbers and subscription links from logs and screenshots first.
 
-Several invariants guide EVE's design.
-
-### 1. Never guess compatibility
-
-Unknown panel versions fall back safely and produce an explicit warning.
-
-### 2. Never silently destroy operator settings
-
-Critical upstream-owned values are read authoritatively before mutation.
-
-### 3. Never trust stale telemetry over newer telemetry
-
-Per-server monotonic fetch ordering prevents stale overwrite.
-
-### 4. Never send lifecycle messages from stale assumptions
-
-Notification delivery revalidates lifecycle state before sending.
-
-### 5. Renewal changes the lifecycle generation
-
-Messages created for an old generation become invalid after renewal.
-
-### 6. Prefer durable state over process-local memory
-
-Important workflow coordination survives process boundaries.
-
-### 7. Security failures must be actionable
-
-Authentication, authorization, transport and API compatibility failures remain distinguishable.
-
----
-
-# 📚 Documentation
-
-EVE keeps implementation details and operational contracts close to the code.
-
-| Topic                    | Documentation                                                                        |
-| ------------------------ | ------------------------------------------------------------------------------------ |
-| 📘 Documentation Index   | [`docs/README.md`](docs/README.md)                                                   |
-| 🛠️ Operations           | [`docs/OPERATIONS_RUNBOOK.md`](docs/OPERATIONS_RUNBOOK.md)                           |
-| 🧠 3x-ui Compatibility   | [`3XUI_V3_API.md`](3XUI_V3_API.md)                                                   |
-| 🔐 Security Architecture | [`docs/security/ARCHITECTURE.md`](docs/security/ARCHITECTURE.md)                     |
-| ⚠️ Threat Model          | [`docs/security/THREAT_MODEL.md`](docs/security/THREAT_MODEL.md)                     |
-| 🔑 MFA & Sessions        | [`docs/security/MFA.md`](docs/security/MFA.md)                                       |
-| 🧾 Audit Trail           | [`docs/security/AUDIT_LOG.md`](docs/security/AUDIT_LOG.md)                           |
-| 🚄 Performance           | [`docs/performance/BASELINE.md`](docs/performance/BASELINE.md)                       |
-| ⚡ Delta Sync             | [`docs/performance/DELTA_SYNC.md`](docs/performance/DELTA_SYNC.md)                   |
-| 📡 SSE                   | [`docs/performance/SSE.md`](docs/performance/SSE.md)                                 |
-| 📊 Usage Intelligence    | [`docs/architecture/USAGE_INTELLIGENCE.md`](docs/architecture/USAGE_INTELLIGENCE.md) |
-| 📨 GMweb Contract        | [`docs/GMWEB_CONTRACT.md`](docs/GMWEB_CONTRACT.md)                                   |
-| 🔄 SMS Lifecycle         | [`docs/SMS_LIFECYCLE_INVALIDATION.md`](docs/SMS_LIFECYCLE_INVALIDATION.md)           |
-| 🧠 State Transitions     | [`docs/TELEMETRY_STATE_TRANSITIONS.md`](docs/TELEMETRY_STATE_TRANSITIONS.md)         |
-| 🎨 UI Design System      | [`docs/UI_DESIGN_SYSTEM.md`](docs/UI_DESIGN_SYSTEM.md)                               |
-| 📦 Release Security      | [`docs/RELEASE_SECURITY.md`](docs/RELEASE_SECURITY.md)                               |
-| 📝 Changelog             | [`CHANGELOG.md`](CHANGELOG.md)                                                       |
-
----
-
-# 🛡️ Security Reporting
-
-Please **do not disclose vulnerabilities through public GitHub issues**.
-
-Follow the responsible disclosure process described in:
-
-[`SECURITY.md`](SECURITY.md)
-
-When sharing diagnostic information, always remove:
-
-```text
-Passwords
-API tokens
-Session cookies
-Private keys
-Subscription credentials
-Database URLs
-Phone numbers
-Customer-identifying data
-```
-
----
-
-# 🤝 Contributing
-
-Contributions should preserve EVE's operational and compatibility guarantees.
-
-Before submitting a change:
-
-1. Create a focused branch from `main`.
-2. Keep dependency flow between domains one-way.
-3. Add regression coverage for changed behavior.
-4. Add compatibility tests when touching X-UI integration.
-5. Document security impact.
-6. Document operational impact.
-7. Run the quality gates.
-8. Open a focused pull request.
-
-Changes affecting panel mutation, authentication, lifecycle state, messaging or financial data should include explicit regression coverage.
-
----
-
-# 🗺️ Project Philosophy
-
-EVE is built around a simple idea:
-
-> **Infrastructure automation should make operations safer, not merely faster.**
-
-That means preferring:
-
-**observable state over assumptions**
-**durable events over timers**
-**explicit compatibility over version guessing**
-**safe failure over silent mutation**
-**measured performance over intuition**
-**auditable actions over invisible automation**
-
----
+Report security problems privately, as described in [SECURITY.md](SECURITY.md).
 
 <div align="center">
+<br>
 
-## ⚡ EVE
-
-### Operate the infrastructure.
-
-### Automate the lifecycle.
-
-### Keep the state trustworthy.
-
-<br />
-
-**Built for serious X-UI operations.**
-
-[Documentation](docs/README.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+If EVE makes your work easier, give it a ⭐
 
 </div>

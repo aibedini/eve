@@ -72,7 +72,7 @@ The bundle includes Docker Engine, Docker Compose plugin, all runtime images, an
 
 ```bash
 git clone https://github.com/aibedini/eve.git
-cd eve-xui-manager
+cd eve
 bash scripts/docker/build-full-offline-bundle.sh
 ```
 
@@ -118,7 +118,7 @@ Use this when Docker Engine is already on the target server (Ubuntu 20.04, 22.04
 
 ```bash
 git clone https://github.com/aibedini/eve.git
-cd eve-xui-manager
+cd eve
 bash scripts/docker/build-offline-bundle.sh
 ```
 
