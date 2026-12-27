@@ -83,7 +83,7 @@ class LayoutRouteTests(unittest.TestCase):
             browser_session.update(admin_id=self.admin_id, admin_username='layout-admin',
                                    role='superadmin', is_superadmin=True)
 
-    def _render_subscription(self, sub_layout):
+    def _render_subscription(self, sub_layout, announcements=()):
         from flask import render_template
         client = {
             'email': 'x', 'expiry': '', 'expiry_type': 'days', 'is_active': True,
@@ -95,7 +95,7 @@ class LayoutRouteTests(unittest.TestCase):
         with self.app.test_request_context('/s/1/abc'):
             return render_template(
                 'subscription.html', client=client, apps=[], faqs=[], support={}, channels={},
-                announcements=[], active_online_chat_script=None, backup_configs=[],
+                announcements=list(announcements), active_online_chat_script=None, backup_configs=[],
                 sub_packages=[], renewal_recommendation=None, page_lang='en', server_id=1,
                 sub_id='abc', csp_nonce='n', sub_layout=sub_layout)
 
@@ -118,6 +118,21 @@ class LayoutRouteTests(unittest.TestCase):
         self.assertLess(html.index('id="sub-inbound-status"'), html.index('id="sec-renew"'))
         self.assertIn('id="sub-inbound-active-count">0</span>', html)
         self.assertIn('id="sub-inbound-disabled-count">0</span>', html)
+
+    def test_popup_announcement_button_sits_outside_the_scrolling_content(self):
+        html = self._render_subscription(None, announcements=[{
+            'is_popup': True, 'message': '<p>long text</p>', 'button_text': 'Understood',
+            'action_buttons': []}])
+        popup = html[html.index('id="popup-ann-overlay"'):]
+        body = popup.index('class="popup-ann-body"')
+        footer = popup.index('class="popup-ann-footer"')
+        self.assertLess(body, popup.index('long text'))
+        self.assertLess(footer, popup.index('Understood'))
+        between = popup[body:footer]
+        # The scrolling body is closed before the footer opens: they are siblings.
+        self.assertEqual(between.count('<div'), between.count('</div>'))
+        self.assertRegex(html, r'\.popup-ann-body \{[^}]*overflow-y: auto')
+        self.assertRegex(html, r'\.popup-ann-card \{[^}]*overflow: hidden')
 
     def test_compact_template_lists_visible_sections_as_shortcuts(self):
         html = self._render_subscription({'template': 'compact', 'blocks': [

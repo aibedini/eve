@@ -1,5 +1,11 @@
 ﻿# Changelog - Eve
 
+## [2.28.12] - 2026-12-27
+
+### Fixed
+
+- The button of a popup announcement on the subscription page now stays fixed at the bottom of the window. Only the announcement content scrolls.
+
 ## [2.28.11] - 2026-12-27
 
 ### Fixed

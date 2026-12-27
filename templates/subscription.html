@@ -312,6 +312,10 @@
         .subscription-page .ann-media img, .subscription-page .ann-media video {
             max-width: 100%; border-radius: 10px; margin-top: 10px; display: block;
         }
+        /* Popup announcement: only the content scrolls, the dismiss button stays in view */
+        .popup-ann-card { display: flex; flex-direction: column; width: 100%; max-width: 440px; max-height: min(85vh, 100%); overflow: hidden; }
+        .popup-ann-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 24px; }
+        .popup-ann-footer { flex-shrink: 0; padding: 16px 24px 24px; border-top: 1px solid rgba(255,255,255,0.12); }
     </style>
     <style nonce="{{ csp_nonce }}">
         /* Subscription icon geometry is owned by this page, scoped under .subscription-page.
@@ -1896,8 +1900,8 @@
     {% set popup_ann = (announcements | selectattr('is_popup') | list | first) if announcements else None %}
     {% if popup_ann %}
     <div id="popup-ann-overlay" style="position:fixed; inset:0; z-index:9999; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,0.72); padding:16px;">
-        <div style="background:#0f172a; border:1px solid rgba(255,255,255,0.12); border-radius:16px; max-width:440px; width:100%; max-height:85vh; overflow:auto; box-shadow:0 20px 60px rgba(0,0,0,0.5);">
-            <div style="padding:24px;">
+        <div class="popup-ann-card" style="background:#0f172a; border:1px solid rgba(255,255,255,0.12); border-radius:16px; box-shadow:0 20px 60px rgba(0,0,0,0.5);">
+            <div class="popup-ann-body">
                 <div style="display:flex; align-items:center; gap:8px; margin-bottom:14px;">
                     <span style="font-size:1.4rem;">📢</span>
                     <span style="font-weight:700; color:#fb923c; font-size:1rem;">{{ 'اطلاعیه' if is_fa else 'Announcement' }}</span>
@@ -1911,7 +1915,7 @@
                 </div>
                 {% endif %}
             </div>
-            <div style="padding:0 24px 24px;">
+            <div class="popup-ann-footer">
                 <button data-onclick="closePopupAnnouncement()" style="width:100%; padding:12px; border:none; border-radius:10px; background: linear-gradient(90deg,var(--primary),#818cf8); color:white; font-weight:600; font-size:0.95rem; cursor:pointer;">
                     {{ popup_ann.button_text or ('متوجه شدم' if is_fa else 'Got it') }}
                 </button>
