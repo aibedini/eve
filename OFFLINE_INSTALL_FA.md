@@ -30,7 +30,7 @@ bash collect-offline-profile.sh
 
 ```bash
 git clone https://github.com/aibedini/eve.git
-cd eve-xui-manager
+cd eve
 chmod +x prepare-offline-bundle.sh
 bash prepare-offline-bundle.sh --profile /path/to/eve-offline-profile.txt .
 ```
