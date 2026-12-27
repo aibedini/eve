@@ -421,7 +421,8 @@ def _collect_online(servers, now):
         sample = _current_online(sid, rest.get(sid, {}), now)
         if sample and (not history or sample[0] // ONLINE_INTERVAL > history[-1][0] // ONLINE_INTERVAL):
             history = [point for point in history if now - point[0] < DAY + QUIET_WINDOW]
-            history.append(sample)
+            # Same shape as the stored samples: online_profile orders them together.
+            history.append(list(sample))
             if row is None:
                 row = SystemSetting(key=ONLINE_PREFIX + str(sid))
                 db.session.add(row)
@@ -537,8 +538,8 @@ def worker():
                 previous_rule, previous = observed.get(sid, (None, {}))
                 pending[sid] = (rule, workers.submit(run_check, app, rule, previous if previous_rule == rule else {}))
                 scheduled[sid] = now + SAMPLE_SECONDS
-        except Exception:
-            app.logger.warning('Could not load the X-UI recovery rules')
+        except Exception as error:
+            app.logger.warning('X-UI recovery pass failed: %s', type(error).__name__)
         time.sleep(3)
 
 
