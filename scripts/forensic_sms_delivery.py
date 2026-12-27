@@ -13,7 +13,7 @@ number can leak into a support ticket.
 
 Usage (on the host, as the app user)::
 
-    python scripts/forensic_sms_delivery.py --email h34-09195758193 --server-id 3
+    python scripts/forensic_sms_delivery.py --email h34-09120008193 --server-id 3
     python scripts/forensic_sms_delivery.py --email <acct> --server-id 3 --hours 72 --json
 
 Exit codes: 0 = report produced, 2 = the account could not be found in the ledger.

@@ -49,8 +49,8 @@ The code lives in the `panel/` package (models, services, adapters, routes as bl
 
 ## UI changes
 
-For every user-facing UI change, read and follow `.agents/skills/eve-ui/SKILL.md`
-(mirrored at `.dsh/skills/eve-ui/SKILL.md`). `static/style.css` and
+For every user-facing UI change, read and follow `.agents/skills/eve-ui/SKILL.md`.
+`static/style.css` and
 `templates/base.html` remain the implementation source of truth; the full reference is
 `docs/UI_DESIGN_SYSTEM.md`. Do not introduce a parallel visual system.
 `tests/test_ui_design_system.py` guards the stylesheet encoding, the non-ASCII

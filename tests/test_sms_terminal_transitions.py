@@ -47,7 +47,7 @@ from panel.services import lifecycle, telemetry_state  # noqa: E402
 
 GB = 1024 ** 3
 SERVER_ID = 7
-EMAIL = 'h34-09195758193@example.com'
+EMAIL = 'h34-09120008193@example.com'
 
 
 class TerminalTransitionDeliveryTests(unittest.TestCase):
@@ -88,7 +88,7 @@ class TerminalTransitionDeliveryTests(unittest.TestCase):
             mock.patch.object(messaging, '_sms_has_manual_review',
                               lambda *_a, **_k: False),
             mock.patch.object(messaging, '_extract_iran_mobile_from_text',
-                              lambda *_a, **_k: '09195758193'),
+                              lambda *_a, **_k: '09120008193'),
             mock.patch.object(messaging, '_sms_in_quiet_hours',
                               lambda *_a, **_k: False),
             mock.patch.object(messaging, '_sms_gateway_ready',
@@ -140,7 +140,7 @@ class TerminalTransitionDeliveryTests(unittest.TestCase):
     def _row(self):
         return {'email': EMAIL, 'id': 'uuid-ended', 'remaining_bytes': 0,
                 'totalGB': 20 * GB, 'up': 20 * GB, 'down': 0,
-                'expiryTimestamp': 0, 'comment': '09195758193',
+                'expiryTimestamp': 0, 'comment': '09120008193',
                 'service_state': 'volume_ended', 'service_state_tag': 'ended'}
 
     def _log(self, event_name, hours_ago):

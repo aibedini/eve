@@ -2,8 +2,8 @@
 # fix_permissions.sh — Check and fix Eve file-manager directory permissions.
 # Run as root (or with sudo) on the production server.
 #
-#   bash fix_permissions.sh            # auto-detect service user
-#   bash fix_permissions.sh www-data   # pass user explicitly
+#   bash scripts/support/fix_permissions.sh            # auto-detect service user
+#   bash scripts/support/fix_permissions.sh www-data   # pass user explicitly
 
 set -euo pipefail
 

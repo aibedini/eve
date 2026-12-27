@@ -29,7 +29,6 @@ relative link does not resolve.
 - [CI required checks and release gating](security/CI_REQUIRED_CHECKS.md) - security/CI_REQUIRED_CHECKS.md
 - [Financial data privacy](security/FINANCIAL_PRIVACY.md) - security/FINANCIAL_PRIVACY.md
 - [Response security headers](security/HEADERS.md) - security/HEADERS.md
-- [Incident: database and receipt artifacts committed to git history](security/INCIDENT_HISTORY_EXPOSURE.md) - security/INCIDENT_HISTORY_EXPOSURE.md
 - [Git Credential and Data Exposure Runbook](security/INCIDENT_RESPONSE.md) - security/INCIDENT_RESPONSE.md
 - [Key Management](security/KEY_MANAGEMENT.md) - security/KEY_MANAGEMENT.md
 - [MFA, sessions and step-up authentication](security/MFA.md) - security/MFA.md

@@ -1,5 +1,21 @@
 ﻿# Changelog - Eve
 
+## [2.28.14] - 2026-12-27
+
+### Changed
+
+- Examples, tests and documentation use reserved sample phone numbers, addresses and domains only.
+- `fix_permissions.sh` and `quick-fix.sh` moved to `scripts/support/`.
+- `AGENTS.md` is the single instruction file for coding agents; the per-tool copies are gone.
+
+### Removed
+
+- Unused leftovers `main.py` and `fix_local_db.py`.
+
+### Added
+
+- Contribution guide, code owners, issue forms, a pull request template and monthly updates for GitHub Actions.
+
 ## [2.28.13] - 2026-12-27
 
 ### Fixed

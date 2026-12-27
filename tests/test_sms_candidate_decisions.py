@@ -46,7 +46,7 @@ from panel.models import (  # noqa: E402
 from panel.services import lifecycle  # noqa: E402
 
 SERVER_ID = 7
-EMAIL = 'h34-09195758193@example.com'
+EMAIL = 'h34-09120008193@example.com'
 RUN_ID = 'evt-candidate-1'
 
 
@@ -100,7 +100,7 @@ class CandidateDecisionTests(unittest.TestCase):
 
     def _send_log(self, status='sent'):
         row = SmsSendLog(email=EMAIL, server_id=SERVER_ID, server_name='Srv',
-                         state='ended', recipient='0919***8193', status=status,
+                         state='ended', recipient='0912***8193', status=status,
                          job_id=RUN_ID, request_id='req-1', gateway_job_id='job-1',
                          created_at=datetime.utcnow(), updated_at=datetime.utcnow())
         db.session.add(row)
@@ -144,7 +144,7 @@ class CandidateDecisionTests(unittest.TestCase):
         row = self._send_log(status='sent')
         self.messaging._sms_record_scan_decision(
             RUN_ID, row, {'serviceKey': self.key, 'generation': 3},
-            'ended', '09195758193', 'sent', None, SERVER_ID, 'Srv', EMAIL)
+            'ended', '09120008193', 'sent', None, SERVER_ID, 'Srv', EMAIL)
         db.session.commit()
         self.assertEqual(SmsScanDecision.query.count(), 1)
         stored = db.session.get(SmsScanDecision, decision.id)
@@ -156,7 +156,7 @@ class CandidateDecisionTests(unittest.TestCase):
     def test_a_send_attempt_without_a_prior_decision_still_records_one(self):
         row = self._send_log(status='failed')
         self.messaging._sms_record_scan_decision(
-            RUN_ID, row, {'serviceKey': self.key}, 'ended', '09195758193',
+            RUN_ID, row, {'serviceKey': self.key}, 'ended', '09120008193',
             'failed', 'send_failed', SERVER_ID, 'Srv', EMAIL)
         db.session.commit()
         decision = SmsScanDecision.query.one()
@@ -166,7 +166,7 @@ class CandidateDecisionTests(unittest.TestCase):
     def test_a_skipped_send_is_recorded_as_suppressed(self):
         row = self._send_log(status='skipped')
         self.messaging._sms_record_scan_decision(
-            RUN_ID, row, {'serviceKey': self.key}, 'ended', '09195758193',
+            RUN_ID, row, {'serviceKey': self.key}, 'ended', '09120008193',
             'skipped', 'no_template', SERVER_ID, 'Srv', EMAIL)
         db.session.commit()
         self.assertEqual(SmsScanDecision.query.one().disposition, 'suppressed')
@@ -272,7 +272,7 @@ class CandidateDecisionTests(unittest.TestCase):
         decision is skipped - and inventing one would inflate candidate counts."""
         row = self._send_log(status='sent')
         stored = self.messaging._sms_record_scan_decision(
-            None, row, {'serviceKey': self.key}, 'renew', '09195758193', 'sent',
+            None, row, {'serviceKey': self.key}, 'renew', '09120008193', 'sent',
             None, SERVER_ID, 'Srv', EMAIL)
         db.session.commit()
         self.assertFalse(stored)
@@ -290,7 +290,7 @@ class CandidateDecisionTests(unittest.TestCase):
         """
         row = self._send_log(status='sent')
         stored = self.messaging._sms_record_scan_decision(
-            'run-forced', row, {'serviceKey': self.key}, 'ended', '09195758193',
+            'run-forced', row, {'serviceKey': self.key}, 'ended', '09120008193',
             'sent', None, SERVER_ID, 'Srv', None)
         db.session.commit()
         self.assertFalse(stored)

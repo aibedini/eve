@@ -4504,8 +4504,8 @@
             else {
                 const preview = value
                     .replaceAll('{order_id}', '1842')
-                    .replaceAll('{telegram_username}', 'mahna')
-                    .replaceAll('{phone}', '09195292411')
+                    .replaceAll('{telegram_username}', 'customer')
+                    .replaceAll('{phone}', '09120002411')
                     .replaceAll('{phone_last4}', '2411')
                     .replaceAll('{random4}', '7k2m');
                 if (!/^[A-Za-z0-9][A-Za-z0-9_-]{2,63}$/.test(preview)) message = 'The generated preview must start with a letter or number and be 3–64 safe characters.';
@@ -4520,8 +4520,8 @@
         const value = document.getElementById('tgb-purchase-account-template').value.trim();
         const preview = value
             .replaceAll('{order_id}', '1842')
-            .replaceAll('{telegram_username}', 'mahna')
-            .replaceAll('{phone}', '09195292411')
+            .replaceAll('{telegram_username}', 'customer')
+            .replaceAll('{phone}', '09120002411')
             .replaceAll('{phone_last4}', '2411')
             .replaceAll('{random4}', '7k2m');
         document.querySelector('#tgb-purchase-template-preview strong').textContent = preview || '—';

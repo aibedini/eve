@@ -114,7 +114,7 @@ class PipelineIntegrationTests(unittest.TestCase):
         # A plaintext panel the operator explicitly allowed: the transport guard must
         # accept it BECAUSE the configuration travels with the server.
         db.session.add(Server(id=SERVER_ID, name='canary-panel',
-                              host='http://31.14.115.171:2050', username='u',
+                              host='http://93.184.216.34:2050', username='u',
                               password='p', panel_type='sanaei', enabled=True,
                               allow_insecure=True, sub_port=2050, sub_path='/sub/',
                               json_path='/json/'))
@@ -302,7 +302,7 @@ class PipelineIntegrationTests(unittest.TestCase):
     def test_one_phone_two_services_stay_isolated(self):
         second_server_id = SERVER_ID + 1
         db.session.add(Server(id=second_server_id, name='canary-panel-b',
-                              host='http://31.14.115.171:2051', username='u',
+                              host='http://93.184.216.34:2051', username='u',
                               password='p', panel_type='sanaei', enabled=True,
                               allow_insecure=True, sub_port=2051, sub_path='/sub/',
                               json_path='/json/'))

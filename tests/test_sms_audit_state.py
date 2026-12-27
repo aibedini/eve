@@ -34,7 +34,7 @@ from panel.models import (  # noqa: E402
 from panel.services import lifecycle, sms_audit_state  # noqa: E402
 
 SERVER_ID = 7
-EMAIL = 'h34-09195758193@example.com'
+EMAIL = 'h34-09120008193@example.com'
 
 
 class CandidateAuditStateTests(unittest.TestCase):
@@ -61,7 +61,7 @@ class CandidateAuditStateTests(unittest.TestCase):
 
     def _send_log(self, status='sent'):
         row = SmsSendLog(email=EMAIL, server_id=SERVER_ID, state='ended',
-                         recipient='0919***8193', status=status,
+                         recipient='0912***8193', status=status,
                          created_at=datetime.utcnow(), updated_at=datetime.utcnow())
         db.session.add(row)
         db.session.commit()
