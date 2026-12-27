@@ -14,10 +14,20 @@ and EVE kept reporting the renewal as "activation pending" with no way out.
 These tests pin the membership repair: it writes only the inbounds that are actually
 disabled, it is idempotent, and it reports a failure instead of claiming success.
 """
+import os
+import tempfile
 import unittest
 from unittest import mock
 
-from panel.adapters import xui as xui
+# _push_full_inbound imports from app, which reads its configuration on import.
+_DB_FILE = tempfile.NamedTemporaryFile(suffix='.db', delete=False)
+_DB_FILE.close()
+os.environ.setdefault('DATABASE_URL', f"sqlite:///{_DB_FILE.name.replace(os.sep, '/')}")
+os.environ['FLASK_ENV'] = 'development'
+os.environ['DISABLE_BACKGROUND_THREADS'] = '1'
+
+import app as app_module  # noqa: E402
+from panel.adapters import xui as xui  # noqa: E402
 
 
 def _inbound(inbound_id, *, email='renewed@example.com', enable=False,
@@ -99,7 +109,7 @@ class MembershipEnableTests(unittest.TestCase):
     def test_one_failing_inbound_does_not_hide_the_others(self):
         inbounds = [_inbound(5), _inbound(10)]
 
-        def _push(server, session, inbound, settings):
+        def _push(server, session, inbound, settings, *, enabled_email=None):
             if inbound['id'] == 5:
                 return False, 'HTTP 500'
             return True, None
@@ -117,6 +127,52 @@ class MembershipEnableTests(unittest.TestCase):
         result, push = self._run(inbounds)
         self.assertEqual(result['enabled_ids'], [5])
         self.assertEqual(push.call_count, 1)
+
+
+class ReadBackTests(unittest.TestCase):
+    """3x-ui 3.9+ answers success to an inbound update and keeps the client as it was."""
+
+    @classmethod
+    def setUpClass(cls):
+        # The endpoint templates are read from the database.
+        cls._ctx = app_module.app.app_context()
+        cls._ctx.push()
+        app_module.db.create_all()
+
+    @classmethod
+    def tearDownClass(cls):
+        app_module.db.session.remove()
+        cls._ctx.pop()
+
+    def _run(self, read_back):
+        server = mock.Mock(id=5, host='https://panel.example:8443', panel_type='sanaei')
+        session = mock.Mock()
+        session.post.return_value = mock.Mock(
+            status_code=200, content=b'{}', json=lambda: {'success': True})
+        with mock.patch.object(xui, 'fetch_inbounds',
+                               return_value=([read_back], None, 'sanaei')):
+            return xui.v3_enable_client_memberships(
+                server, session, 'renewed@example.com',
+                inbounds=[_inbound(5, extra_client=True)])
+
+    def test_a_client_left_disabled_is_a_failure(self):
+        result = self._run(_inbound(5, enable=False, extra_client=True))
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['enabled_ids'], [])
+        self.assertEqual(result['failed'], [{
+            'inbound_id': 5, 'error': 'panel ignored the enable change in this inbound'}])
+
+    def test_a_client_read_back_enabled_is_a_success(self):
+        result = self._run(_inbound(5, enable=True, extra_client=True))
+        self.assertTrue(result['ok'], result['error'])
+        self.assertEqual(result['enabled_ids'], [5])
+
+    def test_another_client_being_disabled_meanwhile_is_not_a_failure(self):
+        read_back = _inbound(5, enable=True, extra_client=True, settings_as_json=False)
+        read_back['settings']['clients'][1]['enable'] = False
+        result = self._run(read_back)
+        self.assertTrue(result['ok'], result['error'])
+        self.assertEqual(result['enabled_ids'], [5])
 
 
 class EnableEverywhereTests(unittest.TestCase):

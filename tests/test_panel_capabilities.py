@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from panel.adapters import xui
+from panel.core.redis_client import GLOBAL_SERVER_DATA
 from panel.services import panel_capabilities as caps_mod
 from panel.services import xui_compat
 
@@ -234,6 +235,48 @@ class ProbeFailureTests(unittest.TestCase):
                          caps_mod.RenewStrategy.BLOCKED)
         self.assertFalse(caps.legacy_inbound_update)
         self.assertIn('probe', (reason or '').lower())
+
+
+class ColdCacheSnapshotTests(unittest.TestCase):
+    """The web process has no compat cache; the shared snapshot still has the version."""
+
+    def setUp(self):
+        self.server = SimpleNamespace(id=78, host='http://127.0.0.1:2053', api_token='tok')
+        self._rows = GLOBAL_SERVER_DATA.get('servers_status')
+        xui_compat.invalidate_compatibility(78)
+        xui.XUI_CAPABILITY_CACHE.pop(78, None)
+
+    def tearDown(self):
+        GLOBAL_SERVER_DATA['servers_status'] = self._rows
+        xui_compat.invalidate_compatibility(78)
+        xui.XUI_CAPABILITY_CACHE.pop(78, None)
+
+    def _call(self, row):
+        GLOBAL_SERVER_DATA['servers_status'] = [row]
+        seen_at_probe = []
+
+        def _probe(*_args, **_kwargs):
+            seen_at_probe.append(xui_compat.cached_compatibility(78))
+            return caps_mod.PROBE_SUPPORTED
+
+        with mock.patch.object(xui, 'probe_v3_client_api', side_effect=_probe):
+            caps, reason = caps_mod.capabilities_for(self.server, object())
+        self.assertIsNone(reason)
+        return caps, seen_at_probe[0]
+
+    def test_the_snapshot_version_is_used_before_the_probe(self):
+        caps, seen_at_probe = self._call({'server_id': 78, 'xui_version': '3.13.0'})
+        self.assertEqual(caps.version, '3.13.0')
+        self.assertTrue(caps.bulk_enable)
+        self.assertEqual(caps_mod.select_renew_strategy(caps),
+                         caps_mod.RenewStrategy.V3_CURRENT)
+        self.assertEqual(seen_at_probe.detected_version, '3.13.0')
+
+    def test_a_row_without_a_version_caches_nothing(self):
+        caps, _ = self._call({'server_id': 78, 'xui_version': None})
+        self.assertEqual(caps_mod.select_renew_strategy(caps),
+                         caps_mod.RenewStrategy.UNKNOWN_FUTURE)
+        self.assertIsNone(xui_compat.cached_compatibility(78))
 
 
 class BulkAdjustPlannerTests(unittest.TestCase):

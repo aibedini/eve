@@ -1071,7 +1071,8 @@ def v3_enable_client_memberships(server, session_obj, email, inbound_ids=None, *
             already_ids.append(inbound_id)
             continue
         row['enable'] = True
-        ok, error = _push_full_inbound(server, session_obj, inbound, settings)
+        ok, error = _push_full_inbound(server, session_obj, inbound, settings,
+                                       enabled_email=target)
         if ok:
             enabled_ids.append(inbound_id)
         else:
@@ -1238,7 +1239,8 @@ def v3_detach_client(server, session_obj, email, inbound_ids: list):
 # version (the per-inbound delClient shortcut was removed in v3, the full
 # inbound update was not).
 
-def _push_full_inbound(server, session_obj, inbound_obj, settings_dict):
+def _push_full_inbound(server, session_obj, inbound_obj, settings_dict, *,
+                       enabled_email=None):
     """POST a full inbound object back to the panel with updated settings.
 
     settings_dict replaces the inbound's clients list. JSON sub-fields that v3
@@ -1294,6 +1296,13 @@ def _push_full_inbound(server, session_obj, inbound_obj, settings_dict):
                       for c in actual_settings.get('clients', [])}
             if actual != expected:
                 return False, 'panel ignored inbound client-list changes; use client attach/detach'
+            if enabled_email is not None:
+                # Only this client: the panel may disable another one in between.
+                target = enabled_email.strip().lower()
+                row = next((c for c in actual_settings.get('clients', [])
+                            if str(c.get('email') or '').strip().lower() == target), None)
+                if row is None or row.get('enable') is not True:
+                    return False, 'panel ignored the enable change in this inbound'
             return True, None
         errors.append((j.get('msg') or j.get('message')) if isinstance(j, dict) else 'update failed')
     return False, ('; '.join(str(e) for e in errors) or 'inbound update failed')
