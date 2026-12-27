@@ -34,11 +34,16 @@ INITIAL_ADMIN_PASSWORD=change-this-admin-password
 
 You can start from `.env.docker.example`.
 
-The Compose stack runs request handling and background work separately. Gunicorn
+The Compose stack runs request handling, background work and the Telegram bot separately. Gunicorn
 worker count is selected from the container memory limit (or host RAM) unless
 `GUNICORN_WORKERS` is explicitly set: 1 below 6 GiB, 2 below 12 GiB, otherwise 3.
 Redis is an ephemeral coordination/cache service; PostgreSQL remains the source
 of truth.
+
+The `telegram-bot` service waits until you add a bot in the panel settings. It can
+reach Telegram directly or through a SOCKS/HTTP proxy. Managed Xray routes are not
+available in Docker; they need the Ubuntu installer. When updating an older
+installation, take the new `docker-compose.yml` together with the new image.
 
 ## Online Install
 
@@ -47,6 +52,7 @@ docker compose pull
 docker compose up -d
 docker compose logs -f app
 docker compose logs -f background
+docker compose logs -f telegram-bot
 ```
 
 Open `https://YOUR_DOMAIN`.
@@ -182,6 +188,7 @@ docker load -i eve-docker-images.tar
 docker compose up -d
 docker compose logs -f app
 docker compose logs -f background
+docker compose logs -f telegram-bot
 ```
 
 No GitHub, PyPI, or apt package download is needed after the images are loaded.

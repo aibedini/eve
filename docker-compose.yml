@@ -51,6 +51,29 @@ services:
     healthcheck:
       disable: true
 
+  # Idle until a bot is added in the panel settings. Managed Xray routes need the separate
+  # egress worker, which this stack does not run; use a direct route or a proxy here.
+  telegram-bot:
+    image: ${EVE_IMAGE:-ghcr.io/aibedini/eve:latest}
+    restart: unless-stopped
+    environment:
+      FLASK_ENV: production
+      EVE_PROCESS_ROLE: telegram-bot
+      DATABASE_URL: postgresql://eve_manager:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/eve_manager
+      REDIS_URL: redis://redis:6379/0
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+    volumes:
+      - eve_data:/app/instance
+      - eve_uploads:/app/static/uploads
+      - eve_app_files:/app/static/app-files
+    depends_on:
+      app:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      disable: true
+
   redis:
     image: redis:7-alpine
     restart: unless-stopped

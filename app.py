@@ -1,5 +1,12 @@
 import os
 import socket
+import sys
+
+if __name__ == '__main__':
+    # `python app.py` loads this file as `__main__`, so `from app import ...` in the panel
+    # package would run it a second time and wait forever for the migration lock held here.
+    sys.modules['app'] = sys.modules['__main__']
+
 from dotenv import load_dotenv
 load_dotenv()  # Load environment variables from .env file
 
@@ -41,7 +48,6 @@ except Exception:
     magic = None
 from collections import defaultdict
 from types import SimpleNamespace
-import sys
 from typing import Any
 
 # bleach is required for HTML sanitization. Provide a clear runtime message
@@ -114,7 +120,7 @@ from sqlalchemy.exc import (
 )
 from sqlalchemy.orm import joinedload
 
-APP_VERSION = "2.28.13"
+APP_VERSION = "2.28.14"
 GITHUB_REPO = "aibedini/eve"
 APP_START_TS = time.time()
 PROCESS_ROLE = (os.environ.get('EVE_PROCESS_ROLE') or 'combined').strip().lower()
