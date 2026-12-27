@@ -1,5 +1,12 @@
 ﻿# Changelog - Eve
 
+## [2.28.13] - 2026-12-27
+
+### Fixed
+
+- The daily restart of X-UI panels works again for the servers where it is switched on. A new online sample stopped the check before it could be saved, so no restart was started and the online history of all servers had gaps. The first restart comes after about one day of new samples, in the quietest half hour.
+- The log now names the error when a recovery check fails, instead of always blaming the recovery rules.
+
 ## [2.28.12] - 2026-12-27
 
 ### Fixed

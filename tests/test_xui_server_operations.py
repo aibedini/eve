@@ -1,3 +1,4 @@
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -56,6 +57,36 @@ class RecoveryTests(unittest.TestCase):
             reserve.assert_called_once_with(9, {'mode': 'restart', 'cooldown': recovery.DAY},
                                             1010, prefix=recovery.DAILY_PREFIX)
             restart.assert_not_called()
+
+    def test_new_online_sample_is_saved_and_makes_the_daily_restart_due(self):
+        from flask import Flask
+
+        from panel.core.redis_client import GLOBAL_SERVER_DATA
+
+        application = Flask(__name__)
+        application.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///:memory:'
+        recovery.db.init_app(application)
+        now = 100 * recovery.DAY + 600
+        # The quiet window is the one that contains `now`, one day later.
+        stored = [[at, 5 if at < now - recovery.DAY + 1200 else 40, 'rest']
+                  for at in range(now - recovery.DAY - 600, now, 300)]
+        key = recovery.ONLINE_PREFIX + '9'
+        rows = [{'server_id': 9, 'success': True, 'online_measurement': {'at': now, 'count': 4}}]
+        with (application.app_context(),
+              patch.dict(GLOBAL_SERVER_DATA, {'servers_status': rows}),
+              patch.object(recovery.xui_live, 'fresh_status', return_value=None)):
+            recovery.SystemSetting.__table__.create(recovery.db.engine)
+            recovery.db.session.add_all([
+                recovery.SystemSetting(key=recovery.DAILY_KEY, value='[9]'),
+                recovery.SystemSetting(key=key, value=json.dumps(stored)),
+            ])
+            recovery.db.session.commit()
+            due = recovery._collect_online([9], now)
+            recovery.db.session.rollback()
+            saved = json.loads(recovery.db.session.get(recovery.SystemSetting, key).value)
+        self.assertEqual(saved[-1], [now, 4, 'rest'])
+        self.assertEqual(due[9]['suggested_at'], now - 600)
+        self.assertEqual(due[9]['typical_online'], 5)
 
     def test_sustained_and_resets_after_gap_or_missing_metrics(self):
         rule = policy()
