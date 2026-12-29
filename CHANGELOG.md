@@ -1,11 +1,17 @@
 ﻿# Changelog - Eve
 
-## [2.28.15] - 2026-12-27
+## [2.28.15] - 2026-12-29
 
 ### Fixed
 
 - `python app.py` starts on an empty database. It used to load itself twice and wait forever for its own migration lock.
 - The Docker Compose stack now runs the Telegram bot, in a new `telegram-bot` service. Existing Docker installations need the new `docker-compose.yml` as well as the new image. Managed Xray routes for the bot are still available only with the Ubuntu installer.
+
+## [2.28.14] - 2026-12-29
+
+### Fixed
+
+- The daily X-UI restart now runs every day. It aims at the half hour that was quietest on the last complete day. Before, the target moved during the night and the night also had to be at least as quiet as the one before, so the restart was skipped on many days. It is still held back when clearly more users are online than usual.
 
 ## [2.28.13] - 2026-12-27
 
