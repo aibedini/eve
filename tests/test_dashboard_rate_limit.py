@@ -150,6 +150,9 @@ class RateLimitPauseTests(unittest.TestCase):
 const path = require('path');
 const scheduled = [];
 const realSetTimeout = global.setTimeout;
+// Frozen: a tick between setting the block and reading it back shortens the delay.
+const frozenNow = Date.now();
+Date.now = () => frozenNow;
 global.setTimeout = function (fn, ms) { scheduled.push(ms); return realSetTimeout(fn, ms); };
 const { DashboardLiveSync } = require(path.join(%s, 'static', 'dashboard_live.js'));
 const live = new DashboardLiveSync({

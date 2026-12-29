@@ -33,6 +33,8 @@ ONLINE_INTERVAL = 300
 QUIET_WINDOW = 1800
 DAY = 86400
 RESTART_SPACING = 900
+# Two consecutive daily targets can be less than 24 hours apart.
+DAILY_COOLDOWN = DAY // 2
 
 
 def _setting(key, fallback):
@@ -384,17 +386,22 @@ def _current_online(server_id, rest, now):
 
 
 def online_profile(history, now):
+    """Aim at the half hour that was quietest on the last complete UTC day.
+
+    A rolling 24 hours would move the target: the half hours before it keep
+    becoming the new minimum, and the restart slips to the next day again.
+    """
     recent = [sample for sample in history if 0 <= now - sample[0] <= DAY]
-    slot = int(now // QUIET_WINDOW)
+    today = int(now // DAY) * DAY
     windows = {}
     for at, count, _source in history:
-        index = int(at // QUIET_WINDOW)
-        if slot - DAY // QUIET_WINDOW <= index < slot:
-            windows.setdefault(index, []).append(count)
+        if today - DAY <= at < today:
+            windows.setdefault(int(at // QUIET_WINDOW), []).append(count)
     covered = {index: median(counts) for index, counts in windows.items() if len(counts) >= 3}
-    full_span = bool(history and history[0][0] <= now - DAY)
-    best = min(covered, key=lambda index: (covered[index], index)) if full_span and len(covered) >= 36 else None
-    suggested = None if best is None else (best + DAY // QUIET_WINDOW) * QUIET_WINDOW
+    best = min(covered, key=lambda index: (covered[index], index)) if len(covered) >= 36 else None
+    suggested = None if best is None else best * QUIET_WINDOW + DAY
+    if suggested is not None and now >= suggested + QUIET_WINDOW:
+        suggested += DAY
     return {
         'minimum': min(recent, key=lambda sample: (sample[1], -sample[0]), default=None),
         'latest': max(recent, default=None),
@@ -403,6 +410,14 @@ def online_profile(history, now):
         'suggested_at': suggested,
         'typical_online': covered.get(best),
     }
+
+
+def _daily_due(profile, online, now):
+    at, typical = profile['suggested_at'], profile['typical_online']
+    if at is None or not at <= now < at + QUIET_WINDOW:
+        return False
+    # Nights differ, so only an unusually busy one holds the restart back.
+    return online <= max(typical * 1.5, typical + 5)
 
 
 def _collect_online(servers, now):
@@ -420,7 +435,7 @@ def _collect_online(servers, now):
         history = _decode(row.value, []) if row else []
         sample = _current_online(sid, rest.get(sid, {}), now)
         if sample and (not history or sample[0] // ONLINE_INTERVAL > history[-1][0] // ONLINE_INTERVAL):
-            history = [point for point in history if now - point[0] < DAY + QUIET_WINDOW]
+            history = [point for point in history if now - point[0] < 2 * DAY]
             # Same shape as the stored samples: online_profile orders them together.
             history.append(list(sample))
             if row is None:
@@ -428,10 +443,9 @@ def _collect_online(servers, now):
                 db.session.add(row)
             row.value = json.dumps(history)
         last = _decode(attempts[sid].value, {}).get('attempted_at', 0) if sid in attempts else 0
-        if sid in enabled and sample and now - last >= DAY:
+        if sid in enabled and sample and now - last >= DAILY_COOLDOWN:
             profile = online_profile(history, now)
-            at = profile['suggested_at']
-            if at is not None and at <= now < at + QUIET_WINDOW and sample[1] <= profile['typical_online']:
+            if _daily_due(profile, sample[1], now):
                 due[sid] = profile
     db.session.commit()
     return due
@@ -451,15 +465,13 @@ def _run_daily(app, sid, profile):
         server = db.session.get(Server, sid)
         if sid not in daily_servers() or not _eligible(server) or _recent_restart(sid, STATE_PREFIX, now):
             return
-        if not profile['suggested_at'] <= now < profile['suggested_at'] + QUIET_WINDOW:
-            return
         row = next((item for item in GLOBAL_SERVER_DATA.get('servers_status') or []
                     if item.get('server_id') == sid and item.get('success')
                     and item.get('reachable') is not False), {})
         sample = _current_online(sid, row.get('online_measurement') or {}, now)
-        if sample is None or sample[1] > profile['typical_online']:
+        if sample is None or not _daily_due(profile, sample[1], now):
             return
-        if not _reserve(sid, {'mode': 'restart', 'cooldown': DAY}, now, prefix=DAILY_PREFIX):
+        if not _reserve(sid, {'mode': 'restart', 'cooldown': DAILY_COOLDOWN}, now, prefix=DAILY_PREFIX):
             return
         result = _restart(server)
         message = f'Eve · {server.name} · Daily X-UI restart\nOnline: {sample[1]} · Result: {result}'

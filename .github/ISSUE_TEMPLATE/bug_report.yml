@@ -21,7 +21,7 @@ body:
     id: version
     attributes:
       label: Eve version
-      placeholder: 2.28.14
+      placeholder: 2.28.16
     validations:
       required: true
   - type: input

@@ -61,7 +61,7 @@ Copy `/root/eve-offline-profile.txt` back to the online build machine, then run:
 
 ```bash
 git clone https://github.com/aibedini/eve.git
-cd eve-xui-manager
+cd eve
 chmod +x prepare-offline-bundle.sh
 bash prepare-offline-bundle.sh --profile /path/to/eve-offline-profile.txt .
 ```
@@ -82,7 +82,7 @@ Generic all-target flow:
 
 ```bash
 git clone https://github.com/aibedini/eve.git
-cd eve-xui-manager
+cd eve
 chmod +x prepare-offline-bundle.sh
 bash prepare-offline-bundle.sh .
 ```
@@ -133,7 +133,7 @@ The installer uses only local files from `offline/`:
 ```bash
 # On a Linux/Mac/WSL machine with internet
 git clone https://github.com/aibedini/eve.git
-cd eve-xui-manager
+cd eve
 
 # Download all dependencies
 chmod +x prepare-wheels.sh
