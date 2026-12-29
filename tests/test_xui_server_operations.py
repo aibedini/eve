@@ -54,7 +54,7 @@ class RecoveryTests(unittest.TestCase):
             recovery._run_daily(application, 9, profile)
             reserve.assert_not_called()
             recovery._run_daily(application, 9, profile)
-            reserve.assert_called_once_with(9, {'mode': 'restart', 'cooldown': recovery.DAY},
+            reserve.assert_called_once_with(9, {'mode': 'restart', 'cooldown': recovery.DAILY_COOLDOWN},
                                             1010, prefix=recovery.DAILY_PREFIX)
             restart.assert_not_called()
 
@@ -87,6 +87,30 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(saved[-1], [now, 4, 'rest'])
         self.assertEqual(due[9]['suggested_at'], now - 600)
         self.assertEqual(due[9]['typical_online'], 5)
+
+    def test_daily_restart_runs_every_day_although_nights_differ(self):
+        # A real server: the night has a shallow minimum around 05:00 Tehran (01:30 UTC).
+        shape = {-3: 62, -2: 55, -1: 54, 0: 52, 1: 49, 2: 50, 3: 51, 4: 59, 5: 64}
+        levels = [1.0, 0.93, 1.08, 0.9, 1.1, 0.97, 1.05, 0.95]
+        history, runs, last = [], [], 0
+        for slot in range(len(levels) * 48):
+            day, window = divmod(slot, 48)
+            typical = shape.get(window - 2, 100)
+            for step in range(6):
+                now = 100 * recovery.DAY + slot * recovery.QUIET_WINDOW + step * 300
+                online = round(typical * levels[day])
+                history.append([now, online, 'rest'])
+                if now - last >= recovery.DAILY_COOLDOWN and recovery._daily_due(
+                        recovery.online_profile(history, now), online, now):
+                    runs.append((day, window))
+                    last = now
+        self.assertEqual(runs, [(day, 3) for day in range(1, len(levels))])
+
+    def test_daily_restart_waits_on_an_unusually_busy_night(self):
+        profile = {'suggested_at': 1000, 'typical_online': 40}
+        self.assertTrue(recovery._daily_due(profile, 60, 1010))
+        self.assertFalse(recovery._daily_due(profile, 61, 1010))
+        self.assertFalse(recovery._daily_due(profile, 10, 1000 + recovery.QUIET_WINDOW))
 
     def test_sustained_and_resets_after_gap_or_missing_metrics(self):
         rule = policy()
