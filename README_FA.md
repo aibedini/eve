@@ -78,7 +78,7 @@ docker compose up -d
 
 این سه مقدار رو حتماً توی فایل <code dir="ltr">.env</code> عوض کن. بار اول پنل با HTTP بالا میاد. اگه گواهی معتبر می‌خوای، مقدار `SSL_MODE=letsencrypt` رو بذار. توضیح کاملش توی [راهنمای داکر](DOCKER.md) هست.
 
-> **📌 نکته:** فعلاً نسخه‌ی داکر سرویس ربات تلگرام رو اجرا نمی‌کنه. اگه ربات مشتری لازم داری، با نصب‌کننده‌ی اوبونتو برو جلو.
+> **📌 نکته:** ربات تلگرام توی داکر هم اجرا می‌شه و می‌تونه مستقیم یا با پروکسی وصل بشه. فقط اگه می‌خوای ربات از مسیر Xray داخلی خود EVE رد بشه، با نصب‌کننده‌ی اوبونتو برو جلو.
 
 ### 📴 سرور بدون اینترنت
 
@@ -271,9 +271,7 @@ pip install --require-hashes -r requirements.lock
 
 export FLASK_ENV=development
 export INITIAL_ADMIN_PASSWORD='choose-a-password'
-export EVE_SKIP_IMPORT_MIGRATIONS=1
 
-python -m panel.migrate
 python app.py
 ```
 

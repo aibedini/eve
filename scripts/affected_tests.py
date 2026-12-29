@@ -501,9 +501,13 @@ MAPPING = (
         ['tests.test_ci_guards'],
         ['tests.test_benchmark_harness'],
     )),
+    ('docker', (
+        ['tests.test_local_and_docker_start'],
+        [],
+    )),
     ('app.py', (
         ['tests.test_server_polling'],
-        ['tests.test_regression_matrix', 'tests.test_security_headers'],
+        ['tests.test_local_and_docker_start', 'tests.test_regression_matrix', 'tests.test_security_headers'],
     )),
 )
 

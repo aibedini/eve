@@ -66,6 +66,10 @@ if [ "$EVE_PROCESS_ROLE" = "background" ]; then
     exec python background_worker.py
 fi
 
+if [ "$EVE_PROCESS_ROLE" = "telegram-bot" ]; then
+    exec python telegram_bot_worker.py
+fi
+
 unset DISABLE_BACKGROUND_THREADS
 
 gunicorn_workers="${GUNICORN_WORKERS:-}"

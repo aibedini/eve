@@ -67,7 +67,7 @@ docker compose up -d
 The first start uses plain HTTP. For a trusted certificate set `SSL_MODE=letsencrypt` in `.env`. Details are in [DOCKER.md](DOCKER.md).
 
 > [!NOTE]
-> The Compose file does not start the Telegram bot worker yet. If you need the customer bot, use the Ubuntu installer.
+> The Telegram bot runs in Docker too. On Docker it can go out directly or through a proxy. Only the built-in Xray route needs the Ubuntu installer.
 
 ### 📴 Server without internet access
 
@@ -241,9 +241,7 @@ pip install --require-hashes -r requirements.lock
 
 export FLASK_ENV=development
 export INITIAL_ADMIN_PASSWORD='choose-a-password'
-export EVE_SKIP_IMPORT_MIGRATIONS=1
 
-python -m panel.migrate
 python app.py
 ```
 
