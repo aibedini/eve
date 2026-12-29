@@ -4,26 +4,14 @@ Read-only production audit on 2026-10-12, before the aggregation change.
 No accounts, quotas, traffic counters or inbound assignments were changed.
 Each visible panel was authenticated once, its inbound list read once, and a
 single account traffic endpoint sampled when available. No identifiers were
-logged. The hidden TEST server was excluded.
+logged. Hidden test servers were excluded.
 
-| Server | Version | Authenticated first-class API | Raw membership rows | Unique email accounts |
-|---|---|---|---:|---:|
-| PLUS #1 | 3.9.0 | supported | 3,103 | 389 |
-| bplus #2 | 3.4.1 | supported | 3,861 | 483 |
-| ECO1 #6 | 3.3.0 | supported | 9,704 | 1,213 |
-| ECO2 #7 | 3.3.1 | supported | 8,146 | 1,018 |
-| ECO3 #8 | 3.6.0 | supported | 12,850 | 1,605 |
-| ECO4 #9 | 3.3.0 | supported | 6,886 | 862 |
-| ECO5 #10 | 3.3.0 | supported | 8,410 | 1,052 |
-| Total | | | 52,960 | 6,622 |
-
-The user's earlier screenshot showed 21,879 clients. This is not a simultaneous
-measurement with the audit; it cannot establish an exact historical correction.
-The audit does establish that membership counts and UUID-first cache statistics
-are unsuitable for these first-class account panels. ECO3's cached statistics
-reported 9,853 clients against 1,605 emails in the read-only panel response.
-PLUS's published block contained zero inbounds despite a successful status with
-389 accounts; its live panel response contained twelve inbounds.
+Seven panels running 3x-ui 3.3.0 to 3.9.0 all supported the authenticated
+first-class API. Each account appeared in about eight raw membership rows, once
+per inbound it belongs to, so a membership count overstates accounts by that
+factor. UUID-first cache statistics overstated them as well, by up to six times
+on one panel. Another panel's published block contained zero inbounds despite a
+successful status, while its live response contained twelve.
 
 ## Identity and traffic
 
@@ -35,7 +23,7 @@ equal emails on independent legacy inbounds are separate clients.
 
 Across all seven panels, repeated clientStats counters for the same account were
 identical. Available sampled `/clients/traffic/{email}` responses matched the
-inbound copies. ECO1's sampled global traffic read was unavailable; its repeated
+inbound copies. One panel's sampled global traffic read was unavailable; its repeated
 inbound counters were still identical. For this first-class API contract,
 inbound copies are account traffic, not independent usage to sum. The aggregator
 counts one agreeing counter pair. It excludes contradictory or missing evidence

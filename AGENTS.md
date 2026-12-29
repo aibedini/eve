@@ -109,7 +109,7 @@ The former `app.py` monolith (34.7k lines) is now modularized into the `panel/` 
 ## UI Changes (mandatory)
 
 For every user-facing UI change, read and follow `.agents/skills/eve-ui/SKILL.md`
-(mirrored at `.dsh/skills/eve-ui/SKILL.md`) and the design-system reference in
+and the design-system reference in
 `docs/UI_DESIGN_SYSTEM.md`. `static/style.css` and `templates/base.html` remain the
 implementation source of truth. Do not introduce a parallel visual system. The skill
 documents the single stylesheet

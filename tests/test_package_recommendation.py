@@ -293,17 +293,17 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
         self.assertIsNone(comfort)
 
     def test_iran_mobile_normalization_accepts_supported_prefixes(self):
-        expected = '989195292411'
+        expected = '989120002411'
         for value in (
-            '09195292411', '9195292411', '+989195292411',
-            '00989195292411', '98 919 529 2411', '۰۹۱۹۵۲۹۲۴۱۱',
+            '09120002411', '9120002411', '+989120002411',
+            '00989120002411', '98 912 000 2411', '۰۹۱۲۰۰۰۲۴۱۱',
         ):
             with self.subTest(value=value):
                 self.assertEqual(normalize_iran_mobile(value), expected)
 
     def test_iran_mobile_normalization_extracts_from_client_label(self):
-        self.assertEqual(normalize_iran_mobile('g276-09195292411'), '989195292411')
-        self.assertEqual(normalize_iran_mobile('customer_9195292411'), '989195292411')
+        self.assertEqual(normalize_iran_mobile('g276-09120002411'), '989120002411')
+        self.assertEqual(normalize_iran_mobile('customer_9120002411'), '989120002411')
 
     def test_iran_mobile_normalization_rejects_incomplete_or_landline_values(self):
         for value in ('', None, '0919529241', '02188776655', 'account-1234567890'):
@@ -312,11 +312,11 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
 
     def test_customer_account_stores_only_canonical_verified_phone(self):
         customer = CustomerAccount(display_name='Test Customer')
-        canonical = customer.set_primary_phone('۰۹۱۹ ۵۲۹ ۲۴۱۱', verified=True)
+        canonical = customer.set_primary_phone('۰۹۱۲ ۰۰۰ ۲۴۱۱', verified=True)
         db.session.add(customer)
         db.session.commit()
 
-        self.assertEqual(canonical, '989195292411')
+        self.assertEqual(canonical, '989120002411')
         self.assertEqual(customer.primary_phone, canonical)
         self.assertIsNotNone(customer.phone_verified_at)
         self.assertEqual(customer.status, 'active')
@@ -328,14 +328,14 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
             customer.set_primary_phone('not-a-mobile')
 
     def test_service_ownership_is_unique_per_stable_panel_identity(self):
-        customer = CustomerAccount(primary_phone='989195292411')
+        customer = CustomerAccount(primary_phone='989120002411')
         other = CustomerAccount(primary_phone='989121234567')
         server = Server(name='Ownership Test', host='https://example.test', username='u', password='p')
         db.session.add_all([customer, other, server])
         db.session.flush()
         db.session.add(ServiceOwnership(
             customer_id=customer.id, server_id=server.id,
-            client_uuid='client-stable-id', client_email_snapshot='g276-09195292411',
+            client_uuid='client-stable-id', client_email_snapshot='g276-09120002411',
         ))
         db.session.commit()
 
@@ -348,7 +348,7 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
         db.session.rollback()
 
     def test_service_delegation_filters_permissions_and_is_revocable(self):
-        owner = CustomerAccount(primary_phone='989195292411')
+        owner = CustomerAccount(primary_phone='989120002411')
         delegate = CustomerAccount(primary_phone='989121234567')
         server = Server(name='Delegation Test', host='https://example.test', username='u', password='p')
         db.session.add_all([owner, delegate, server])
@@ -381,8 +381,8 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
 
     def test_telegram_identity_verifies_and_canonicalizes_own_phone(self):
         identity = TelegramIdentity(telegram_user_id=7000001)
-        canonical = identity.set_verified_phone('0919 529 2411')
-        self.assertEqual(canonical, '989195292411')
+        canonical = identity.set_verified_phone('0912 000 2411')
+        self.assertEqual(canonical, '989120002411')
         self.assertEqual(identity.phone_normalized, canonical)
         self.assertIsNotNone(identity.phone_verified_at)
 
@@ -1169,7 +1169,7 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
             'message_id': 2,
             'from': {'id': 70002, 'first_name': 'Ali'},
             'chat': {'id': 70002, 'type': 'private'},
-            'contact': {'user_id': 70002, 'phone_number': '09195292411'},
+            'contact': {'user_id': 70002, 'phone_number': '09120002411'},
         }})
         db.session.commit()
 
@@ -1178,7 +1178,7 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
         customer = db.session.get(CustomerAccount, identity.customer_id)
         self.assertEqual(state.language, 'en')
         self.assertEqual(state.step, 'verified')
-        self.assertEqual(customer.primary_phone, '989195292411')
+        self.assertEqual(customer.primary_phone, '989120002411')
         self.assertEqual(customer.preferred_language, 'en')
         self.assertEqual(api.callbacks, [('callback-1', '✓')])
 
@@ -1877,14 +1877,14 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
     def test_telegram_generated_account_name_supports_username_and_full_phone(self):
         bot = TelegramBotInstance(scope_key='name-token-test', display_name='Name token')
         server = Server(name='Name token server', host='https://name-token.test', username='u', password='p')
-        customer = CustomerAccount(primary_phone='989195292411', phone_verified_at=datetime.utcnow())
+        customer = CustomerAccount(primary_phone='989120002411', phone_verified_at=datetime.utcnow())
         db.session.add_all([bot, server, customer])
         db.session.flush()
         identity = TelegramIdentity(
             customer_id=customer.id,
-            telegram_user_id=215614184,
+            telegram_user_id=700000184,
             username='navid_test',
-            phone_normalized='989195292411',
+            phone_normalized='989120002411',
             phone_verified_at=datetime.utcnow(),
         )
         policy = TelegramPurchasePolicy(
@@ -1902,14 +1902,14 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
         db.session.flush()
         self.assertEqual(
             _render_purchase_account_name(bot, request_row, customer, None),
-            'tg-navid_test-09195292411',
+            'tg-navid_test-09120002411',
         )
         identity.username = None
         policy.account_name_template = 'tg-{telegram_username}-{phone_last4}'
         db.session.flush()
         self.assertEqual(
             _render_purchase_account_name(bot, request_row, customer, None),
-            'tg-user215614184-2411',
+            'tg-user700000184-2411',
         )
 
     def test_telegram_customer_server_and_account_name_policy_flow(self):
@@ -2019,7 +2019,7 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
             'message_id': 2,
             'from': {'id': 70003, 'first_name': 'Ali'},
             'chat': {'id': 70003, 'type': 'private'},
-            'contact': {'user_id': 99999, 'phone_number': '09195292411'},
+            'contact': {'user_id': 99999, 'phone_number': '09120002411'},
         }})
         db.session.commit()
 
@@ -2033,7 +2033,7 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
             scope_key='system', display_name='Test', enabled=True, test_mode=False,
             enabled_languages_json='["fa"]', default_language='fa',
         )
-        customer = CustomerAccount(primary_phone='989195292411', phone_verified_at=datetime.utcnow())
+        customer = CustomerAccount(primary_phone='989120002411', phone_verified_at=datetime.utcnow())
         original = TelegramIdentity(
             customer=customer, telegram_user_id=70004, telegram_chat_id=70004,
             phone_normalized=customer.primary_phone, phone_verified_at=datetime.utcnow(),
@@ -2046,7 +2046,7 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
             'message_id': 2,
             'from': {'id': 70005, 'first_name': 'Other'},
             'chat': {'id': 70005, 'type': 'private'},
-            'contact': {'user_id': 70005, 'phone_number': '09195292411'},
+            'contact': {'user_id': 70005, 'phone_number': '09120002411'},
         }})
         db.session.commit()
 
@@ -3090,7 +3090,7 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
         )
         package = Package(name=f'Operation Package {suffix}', days=30, volume=20, price=230000)
         customer = CustomerAccount(
-            display_name='Telegram Customer', primary_phone='989195292411', preferred_language='fa',
+            display_name='Telegram Customer', primary_phone='989120002411', preferred_language='fa',
         )
         bot = TelegramBotInstance(
             scope_key=f'operation-{suffix}', display_name='Operation Bot', enabled=True,
@@ -3099,12 +3099,12 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
         db.session.add_all([reviewer, server, package, customer, bot])
         db.session.flush()
         identity = TelegramIdentity(
-            customer_id=customer.id, telegram_user_id=215614184,
-            telegram_chat_id=215614184, username='mahna_test', phone_normalized='989195292411',
+            customer_id=customer.id, telegram_user_id=700000184,
+            telegram_chat_id=700000184, username='customer_test', phone_normalized='989120002411',
         )
         ownership = ServiceOwnership(
             customer_id=customer.id, server_id=server.id,
-            client_uuid=f'client-{suffix}', client_email_snapshot=f'g-{suffix}-09195292411',
+            client_uuid=f'client-{suffix}', client_email_snapshot=f'g-{suffix}-09120002411',
             verification_method='admin', verified_at=datetime.utcnow(),
         )
         db.session.add_all([identity, ownership])
@@ -3156,7 +3156,7 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
         purchase_item = next(item for item in payload['items'] if item['id'] == purchase.id
                              and item['kind'] == 'purchase')
         self.assertEqual(support_item['messages'][0]['message'], 'I need help')
-        self.assertEqual(purchase_item['telegram_username'], 'mahna_test')
+        self.assertEqual(purchase_item['telegram_username'], 'customer_test')
         self.assertIn(f'/purchases/{purchase.id}/receipt', purchase_item['receipt_url'])
 
     def test_telegram_support_reply_is_delivered_and_persisted(self):
@@ -3197,13 +3197,13 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.get_json()['item']
         self.assertEqual(payload['support_state'], 'waiting_customer')
-        self.assertEqual(payload['telegram_private_url'], 'https://t.me/mahna_test')
+        self.assertEqual(payload['telegram_private_url'], 'https://t.me/customer_test')
         saved = TelegramServiceRequestMessage.query.filter_by(
             request_id=support.id, sender_type='admin', admin_id=reviewer.id,
         ).one()
         self.assertEqual(saved.attachment_file_id, 'uploaded-photo')
         self.assertEqual(saved.attachment_name, 'answer.png')
-        self.assertEqual(api.uploads[0]['chat_id'], 215614184)
+        self.assertEqual(api.uploads[0]['chat_id'], 700000184)
         self.assertEqual(api.uploads[0]['caption'], 'Please use this screenshot.')
 
         api.download_file = MagicMock(return_value=(
@@ -3224,7 +3224,7 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
         reviewer.telegram_id = '9001'
         bot.test_mode = True
         db.session.add(TelegramBotTestUser(
-            bot_instance_id=bot.id, telegram_user_id=215614184,
+            bot_instance_id=bot.id, telegram_user_id=700000184,
             label='support customer', enabled=True,
         ))
         db.session.commit()
@@ -3245,7 +3245,7 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
             'chat': {'id': 9001, 'type': 'private'},
         }})
 
-        self.assertTrue(any(copy['chat_id'] == 215614184 and copy['message_id'] == 77
+        self.assertTrue(any(copy['chat_id'] == 700000184 and copy['message_id'] == 77
                             for copy in api.copies))
         saved = TelegramServiceRequestMessage.query.filter_by(
             request_id=support.id, sender_type='admin', admin_id=reviewer.id,
@@ -3255,8 +3255,8 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
 
         process_update(api, bot, {'update_id': 303, 'message': {
             'message_id': 78, 'text': COPY['fa']['menu_support_requests'],
-            'from': {'id': 215614184, 'first_name': 'Customer'},
-            'chat': {'id': 215614184, 'type': 'private'},
+            'from': {'id': 700000184, 'first_name': 'Customer'},
+            'chat': {'id': 700000184, 'type': 'private'},
         }})
         self.assertTrue(any(
             message.get('reply_markup', {}).get('inline_keyboard', [[{}]])[0][0].get(
@@ -3266,11 +3266,11 @@ class PackageRecommendationRegressionTests(unittest.TestCase):
         ))
         process_update(api, bot, {'update_id': 304, 'callback_query': {
             'id': 'customer-ticket', 'data': f'support-ticket:{support.id}',
-            'from': {'id': 215614184},
-            'message': {'chat': {'id': 215614184, 'type': 'private'}},
+            'from': {'id': 700000184},
+            'message': {'chat': {'id': 700000184, 'type': 'private'}},
         }})
         self.assertTrue(any('Annotated answer' in message['text'] for message in api.messages))
-        self.assertTrue(any(media['chat_id'] == 215614184 and media['file_id'] == 'admin-photo'
+        self.assertTrue(any(media['chat_id'] == 700000184 and media['file_id'] == 'admin-photo'
                             for media in api.media))
 
     def test_telegram_operations_page_supports_deep_link_and_thread_composer(self):

@@ -79,7 +79,7 @@ credentials, or raw callback bodies.
 Configure GMweb with:
 
 ```text
-EVE_SMS_EVENTS_URL=https://eve.rooteam.ir/internal/gmweb/sms/events
+EVE_SMS_EVENTS_URL=https://eve.example.com/internal/gmweb/sms/events
 EVE_SMS_EVENTS_SECRET=<same random secret of at least 32 characters as Eve>
 ```
 

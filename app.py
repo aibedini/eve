@@ -114,7 +114,7 @@ from sqlalchemy.exc import (
 )
 from sqlalchemy.orm import joinedload
 
-APP_VERSION = "2.28.14"
+APP_VERSION = "2.28.16"
 GITHUB_REPO = "aibedini/eve"
 APP_START_TS = time.time()
 PROCESS_ROLE = (os.environ.get('EVE_PROCESS_ROLE') or 'combined').strip().lower()
@@ -4274,9 +4274,9 @@ def _validate_telegram_account_name_template(value) -> str:
         raise ValueError(f'Unsupported account name template token: {unknown}')
     rendered = template.format(
         order_id='1842',
-        phone='09195292411',
+        phone='09120002411',
         phone_last4='2411',
-        telegram_username='mahna',
+        telegram_username='customer',
         random4='a7f2',
     )
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{2,63}', rendered):

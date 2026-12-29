@@ -1,7 +1,7 @@
 [project]
-name = "repl-nix-workspace"
+name = "eve"
 version = "1.9.1"
-description = "Add your description here"
+description = "Control panel for 3x-ui and X-UI servers, resellers and subscriptions"
 requires-python = ">=3.11"
 dependencies = [
     "flask>=3.1.2",

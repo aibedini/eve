@@ -14,7 +14,6 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STYLE_CSS = os.path.join(REPO_ROOT, "static", "style.css")
 SERVERS_HTML = os.path.join(REPO_ROOT, "templates", "servers.html")
 SKILL = os.path.join(REPO_ROOT, ".agents", "skills", "eve-ui", "SKILL.md")
-SKILL_MIRROR = os.path.join(REPO_ROOT, ".dsh", "skills", "eve-ui", "SKILL.md")
 DESIGN_DOC = os.path.join(REPO_ROOT, "docs", "UI_DESIGN_SYSTEM.md")
 NAME_FLAGS_JS = os.path.join(REPO_ROOT, "static", "name-flags.js")
 FLAGS_DIR = os.path.join(REPO_ROOT, "static", "flags", "4x3")
@@ -22,11 +21,7 @@ BASE_HTML = os.path.join(REPO_ROOT, "templates", "base.html")
 SUBSCRIPTION_HTML = os.path.join(REPO_ROOT, "templates", "subscription.html")
 DASHBOARD_HTML = os.path.join(REPO_ROOT, "templates", "dashboard.html")
 DASHBOARD_JS = os.path.join(REPO_ROOT, "static", "dashboard.js")
-AGENT_RULE_FILES = (
-    "AGENTS.md", "CLAUDE.md", "GEMINI.md", "QWEN.md",
-    ".github/copilot-instructions.md", ".cursor/rules/codebase-memory.mdc",
-    ".clinerules/codebase-memory.md", ".windsurfrules",
-)
+AGENT_RULE_FILES = ("AGENTS.md", "CLAUDE.md")
 REQUIRED_DOC_SECTIONS = (
     "Design Identity", "Source of Truth", "Core Colors", "Theme", "Typography",
     "Surfaces", "Glassmorphism", "Layout", "Cards", "Status Semantics", "Buttons",
@@ -226,19 +221,6 @@ class DesignSystemDocTests(unittest.TestCase):
         for needle in ("checkbox-label", "checkmark", "hidden", "UTF-16",
                        "Do not introduce a parallel visual system"):
             self.assertIn(needle, self.doc)
-
-
-class SkillMirrorTests(unittest.TestCase):
-    """The same skill lives in both discovery roots; the copies must not drift."""
-
-    def test_both_skill_locations_exist_and_are_identical(self):
-        self.assertTrue(os.path.isfile(SKILL), "the .agents skill is missing")
-        self.assertTrue(os.path.isfile(SKILL_MIRROR), "the .dsh mirror is missing")
-        with open(SKILL, "rb") as handle:
-            canonical = handle.read()
-        with open(SKILL_MIRROR, "rb") as handle:
-            mirror = handle.read()
-        self.assertEqual(canonical, mirror, "the eve-ui skill copies have drifted")
 
 
 class AgentUiRuleTests(unittest.TestCase):

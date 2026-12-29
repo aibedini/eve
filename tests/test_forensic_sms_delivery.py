@@ -33,7 +33,7 @@ from scripts import forensic_sms_delivery as forensic  # noqa: E402
 
 GB = 1024 ** 3
 SERVER_ID = 9
-EMAIL = 'h34-09195758193'
+EMAIL = 'h34-09120008193'
 
 
 class ForensicVerdictTests(unittest.TestCase):

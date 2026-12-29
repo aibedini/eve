@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Fail when a database, backup, key, or secret file is tracked by git.
 
-Phase 2 guard: this repository previously committed instance/servers.db,
-instance/backups/*.db and uploaded receipt images. .gitignore blocks new
-ones for ordinary `git add`, but `git add -f` (or a tool) can still slip a
-file in. This check is the enforcement point in CI, and it also scans the
+.gitignore keeps runtime data out of an ordinary `git add`, but `git add -f`
+(or a tool) can still slip a file in. This check is the enforcement point in CI, and it also scans the
 range of a pushed change so an add-then-delete cannot leak silently.
 """
 import argparse

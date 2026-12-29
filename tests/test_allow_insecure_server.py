@@ -77,11 +77,11 @@ class TransportPolicyTests(unittest.TestCase):
 
     def test_plaintext_remote_is_refused_without_the_opt_in(self):
         with self.assertRaises(InsecurePanelTransportError):
-            enforce_panel_transport("http://31.14.115.171:2053",
+            enforce_panel_transport("http://93.184.216.34:2053",
                                     allow_insecure=False)
 
     def test_plaintext_remote_is_allowed_with_the_opt_in(self):
-        info = enforce_panel_transport("http://31.14.115.171:2053",
+        info = enforce_panel_transport("http://93.184.216.34:2053",
                                        allow_insecure=True)
         self.assertEqual(info["scheme"], "http")
         self.assertIs(panel_tls_verify(SimpleNamespace(allow_insecure=True)), False)
@@ -95,7 +95,7 @@ class TransportPolicyTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"EVE_ALLOW_INSECURE_PANEL": "1"}):
             # An explicit per-server policy always wins over the process fallback.
             with self.assertRaises(InsecurePanelTransportError):
-                enforce_panel_transport("http://31.14.115.171:2053",
+                enforce_panel_transport("http://93.184.216.34:2053",
                                         allow_insecure=False)
             self.assertTrue(panel_tls_verify(SimpleNamespace(allow_insecure=False)))
             self.assertIs(panel_tls_verify(SimpleNamespace(allow_insecure=True)), False)
@@ -137,7 +137,7 @@ class ServerApiTests(unittest.TestCase):
         return self.client.post("/api/servers", json=payload)
 
     def test_adding_an_insecure_server_stores_and_reports_the_flag(self):
-        response = self._add("http://31.14.115.171:2053", allow_insecure=True)
+        response = self._add("http://93.184.216.34:2053", allow_insecure=True)
         self.assertEqual(response.status_code, 200, response.data)
         server = Server.query.one()
         self.assertTrue(bool(server.allow_insecure))
@@ -148,7 +148,7 @@ class ServerApiTests(unittest.TestCase):
         self.assertNotIn(server.password, json.dumps(payload))
 
     def test_adding_a_plaintext_server_without_the_flag_is_refused(self):
-        response = self._add("http://31.14.115.171:2053")
+        response = self._add("http://93.184.216.34:2053")
         # API business errors answer HTTP 200 with the real status in a header.
         body = response.get_json()
         self.assertFalse(body["success"])
@@ -234,7 +234,7 @@ class ServerApiTests(unittest.TestCase):
         self.assertNotIn("secret-token-999", row.meta_json or "")
 
     def test_turning_the_flag_off_for_a_plaintext_host_is_refused(self):
-        self._add("http://31.14.115.171:2053", allow_insecure=True)
+        self._add("http://93.184.216.34:2053", allow_insecure=True)
         server = Server.query.one()
         response = self.client.put("/api/servers/%d" % server.id,
                                    json={"allow_insecure": False})
@@ -260,7 +260,7 @@ class SessionPolicyTests(unittest.TestCase):
                                return_value=_FakePanelResponse()), \
                 mock.patch.object(xui, "_fetch_csrf_token", lambda *a, **k: None):
             insecure = xui.get_xui_cookie_session(
-                "http://31.14.115.171:2053", "u", "p", allow_insecure=True)
+                "http://93.184.216.34:2053", "u", "p", allow_insecure=True)
             secure = xui.get_xui_cookie_session(
                 "https://panel.example.com", "u", "p", allow_insecure=False)
         self.assertIsNotNone(insecure)
@@ -275,7 +275,7 @@ class SessionPolicyTests(unittest.TestCase):
         with mock.patch.object(xui.requests.Session, "post",
                                return_value=_FakePanelResponse()), \
                 mock.patch.object(xui, "_fetch_csrf_token", lambda *a, **k: None):
-            xui.get_xui_cookie_session("http://31.14.115.171:2053", "u", "p",
+            xui.get_xui_cookie_session("http://93.184.216.34:2053", "u", "p",
                                        allow_insecure=True)
         keys = list(xui.XUI_COOKIE_SESSION_CACHE)
         self.assertTrue(any("insecure" in str(key) for key in keys), keys)
@@ -297,7 +297,7 @@ class SessionPolicyTests(unittest.TestCase):
 
     def test_a_flag_flip_invalidates_the_session_on_the_next_call(self):
         from panel.adapters import xui
-        server = SimpleNamespace(id=11, host="http://31.14.115.171:2053",
+        server = SimpleNamespace(id=11, host="http://93.184.216.34:2053",
                                  allow_insecure=True, api_token=None)
         xui.XUI_SESSION_CACHE[11] = {"session": object(), "expiry": 9e18,
                                      "auth_key": "|insecure"}
@@ -334,7 +334,7 @@ class SessionPolicyTests(unittest.TestCase):
             seen['allow_insecure'] = getattr(server_obj, 'allow_insecure', None)
             return None, 'stop-here'
 
-        server_dict = {'id': 12, 'name': 'plain', 'host': 'http://31.14.115.171:2053',
+        server_dict = {'id': 12, 'name': 'plain', 'host': 'http://93.184.216.34:2053',
                        'username': 'u', 'password': 'p', 'api_token': None,
                        'panel_type': 'sanaei', 'sub_port': None, 'sub_path': '/',
                        'json_path': '/', 'allow_insecure': True}
@@ -437,7 +437,7 @@ class BackupTransportTests(unittest.TestCase):
             self.assertEqual(xui.probe_legacy_inbound_api(server, session, force=True), 'SUPPORTED')
 
     def test_backup_is_refused_for_plaintext_without_the_opt_in(self):
-        server = self._server("http://31.14.115.171:2053", False)
+        server = self._server("http://93.184.216.34:2053", False)
         session = _RecordingSession()
         payload, ext, error = backup_service._fetch_xui_backup(session, server)
         self.assertIsNone(payload)
@@ -445,7 +445,7 @@ class BackupTransportTests(unittest.TestCase):
         self.assertEqual(session.calls, [], "no request may be made")
 
     def test_backup_uses_the_opt_in_for_plaintext(self):
-        server = self._server("http://31.14.115.171:2053", True)
+        server = self._server("http://93.184.216.34:2053", True)
         session = _RecordingSession()
         backup_service._fetch_xui_backup(session, server)
         self.assertTrue(session.calls, "the backup should attempt a download")
