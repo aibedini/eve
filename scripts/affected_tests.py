@@ -194,6 +194,12 @@ MAPPING = (
         ['tests.test_online_chat_scripts'],
         ['tests.test_i18n_pages', 'tests.test_ui_design_system'],
     )),
+    ('panel/routes/backups.py', (
+        # Large-backup download: X-Accel-Redirect is only offered when the nginx
+        # worker can actually read the file (see _nginx_can_read).
+        ['tests.test_backup_download_nginx'],
+        ['tests.test_backup_policy', 'tests.test_system_update'],
+    )),
     ('panel/routes/subscription_pages.py', (
         # The public subscription page: expiry countdown, statistics line and the
         # "when did it run out" notice. This route had no mapping at all, so editing
@@ -500,6 +506,12 @@ MAPPING = (
     ('scripts/', (
         ['tests.test_ci_guards'],
         ['tests.test_benchmark_harness'],
+    )),
+    ('setup.sh', (
+        # The installer owns the nginx template (incl. /protected-backups/) and the
+        # permissions the nginx worker needs to serve large backups.
+        ['tests.test_system_update', 'tests.test_eve_cli_health'],
+        ['tests.test_backup_download_nginx'],
     )),
     ('app.py', (
         ['tests.test_server_polling'],

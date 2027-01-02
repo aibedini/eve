@@ -2026,6 +2026,9 @@ EOF
     fi
     rm -f "$NGINX_BACKUP"
     print_success "Nginx configured with Gzip enabled"
+    # The template above points /protected-backups/ at instance/backups/, which the
+    # nginx worker can only read if APP_DIR is traversable for it (see the helper).
+    ensure_nginx_backup_permissions
 }
 
 verify_panel_proxy() {
@@ -2580,16 +2583,42 @@ _offer_rollback() {
     fi
 }
 
+ensure_nginx_backup_permissions() {
+    # nginx streams /protected-backups/ itself (X-Accel-Redirect), as its own worker
+    # user (www-data) - not as the app user. APP_DIR is installed 0750 for the app
+    # user, so the worker could not even traverse into instance/ and every backup
+    # above 50 MB failed with "open() ... failed (13: Permission denied)" (HTTP 403)
+    # while the small ones, streamed by gunicorn, worked. Grant traverse only - never
+    # list - on APP_DIR, and make sure the backup files themselves are readable.
+    # Idempotent; safe to call on every update.
+    [ -d "$APP_DIR" ] || return 0
+    local dir
+    for dir in "$APP_DIR" "$APP_DIR/instance" "$APP_DIR/instance/backups"; do
+        [ -d "$dir" ] || continue
+        if [ "$dir" = "$APP_DIR" ]; then
+            chmod o+x "$dir" 2>/dev/null || true
+        else
+            chmod o+rx "$dir" 2>/dev/null || true
+        fi
+    done
+    if [ -d "$APP_DIR/instance/backups" ]; then
+        find "$APP_DIR/instance/backups" -maxdepth 1 -type f -exec chmod o+r {} + 2>/dev/null || true
+    fi
+}
+
 patch_nginx_backup_location() {
     # Idempotently fix the live nginx config for large backups:
     #   1. Raise client_max_body_size so 600 MB+ migration bundles can be uploaded.
     #   2. Add the /protected-backups/ internal location so large downloads
     #      bypass the gunicorn worker (X-Accel-Redirect).
+    #   3. Make sure the nginx worker can actually read what the alias points at.
     # Safe to call multiple times.
     local NGINX_CONF="/etc/nginx/sites-available/${SERVICE_NAME}"
     if [ ! -f "$NGINX_CONF" ]; then
         return 0
     fi
+
+    ensure_nginx_backup_permissions
 
     # 1. Raise upload size limit (old installs had 512m, too small for migration bundles)
     if grep -q 'client_max_body_size 512m;' "$NGINX_CONF" 2>/dev/null; then

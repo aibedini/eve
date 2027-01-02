@@ -3,6 +3,7 @@ import glob
 import json
 import os
 import shutil
+import stat
 import subprocess
 from datetime import datetime
 
@@ -230,6 +231,32 @@ def cleanup_backups_now():
     return jsonify({'success': True, 'days': days, **result})
 
 
+def _nginx_can_read(path):
+    """Whether an X-Accel-Redirect for ``path`` can actually be served by nginx.
+
+    The redirect is honoured by the nginx worker (www-data), which is neither the file
+    owner (evemgr) nor in its group. The installer hardens APP_DIR to 0750, so the
+    /protected-backups/ alias pointed into a directory the worker could not traverse:
+    every backup above 50 MB answered 403 with "open() ... failed (13: Permission
+    denied)" in the nginx log, while the smaller ones (streamed by gunicorn) worked.
+    Checking the real "other" bits - nginx is "other" here - lets the route stream the
+    file itself instead of handing nginx a redirect it cannot honour.
+    """
+    try:
+        if not (os.stat(path).st_mode & stat.S_IROTH):
+            return False
+        directory = os.path.dirname(os.path.abspath(path))
+        while True:
+            if not (os.stat(directory).st_mode & stat.S_IXOTH):
+                return False
+            parent = os.path.dirname(directory)
+            if parent == directory:
+                return True
+            directory = parent
+    except OSError:
+        return False
+
+
 @bp.route('/api/backups/<filename>/download', methods=['GET'])
 @permission_required('backups.run')
 def download_backup(filename):
@@ -244,10 +271,12 @@ def download_backup(filename):
     # Files >50 MB: let nginx stream directly via X-Accel-Redirect so the
     # gunicorn worker is freed immediately and never times out mid-download.
     # Requires the /protected-backups/ internal location in nginx.conf.
-    # Falls back to send_file when accessed without nginx (dev / direct).
+    # Falls back to send_file when accessed without nginx (dev / direct) - and when
+    # nginx could not read the file anyway, which is the only case that matters for
+    # the worker (a redirect nginx cannot open is a 403, not a download).
     behind_nginx = bool(request.headers.get('X-Forwarded-For') or
                         request.headers.get('X-Real-IP'))
-    if behind_nginx and file_size > 50 * 1024 * 1024:
+    if behind_nginx and file_size > 50 * 1024 * 1024 and _nginx_can_read(path):
         resp = make_response()
         resp.headers['X-Accel-Redirect'] = f'/protected-backups/{filename}'
         resp.headers['Content-Disposition'] = f'attachment; filename="{filename}"'
